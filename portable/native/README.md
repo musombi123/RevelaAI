@@ -92,3 +92,19 @@ Windows reads conventional uninstall registry entries (HKLM, WOW6432Node and HKC
 ```
 
 CycloneDX JSON 1.4-1.7 and SPDX JSON 2.3 are supported. The importer carries the BOM creation timestamp and tool provenance, traverses nested CycloneDX components, normalizes purls to separate exact version strings, and counts components omitted for missing purl/version. The output is a new file, created without overwriting. It never modifies source SBOMs.
+
+
+## FixPoint Field — deterministic diagnostics
+
+FixPoint is being introduced as the technician-facing product workflow on top of this engine. The first model-free diagnostic binary is built from the same Go module:
+
+```sh
+go test ./...
+go build -trimpath -o fixpoint ./cmd/fixpoint
+./fixpoint scan --authorized
+./fixpoint scan --authorized --out ./data/fixpoint-report.json
+```
+
+The initial Windows collector reads OS version, physical-memory availability and fixed-volume capacity using a fixed, bounded PowerShell query. The deterministic rules report low storage, low available memory and missing telemetry. The current MVP is read-only: it does not repair, delete, install, disable services or modify host settings. Reports disclose coverage limits and distinguish capacity indicators from physical disk health.
+
+No Ollama, model files, inference endpoint, model credentials or internet connection are used by FixPoint.

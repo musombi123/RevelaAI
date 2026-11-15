@@ -227,3 +227,16 @@ Each match becomes a normal Field Engine finding with:
 - `scope=local`, `simulated=false`, and a review-only remediation recommendation.
 
 The scanner never downloads updates, installs packages, removes software, disables services or modifies the supplied manifest. Exported findings can be submitted to Meta Engineer using the normal authenticated `sync` command.
+
+
+## FixPoint Field — first diagnostic MVP
+
+The FixPoint product work reuses the existing native Go Field Engine and does not add a model runtime. Build the deterministic Windows/Linux executable from source with:
+
+```sh
+go -C native test ./...
+go -C native build -trimpath -o fixpoint ./cmd/fixpoint
+./fixpoint scan --authorized --out ./data/fixpoint-report.json
+```
+
+The first profile reports OS, processor count, available physical memory and fixed-volume capacity where supported. It applies stable deterministic rules and emits a JSON report. It is read-only; repair adapters are not part of this first increment. See native/README.md and docs/FIXPOINT_MVP.md.
