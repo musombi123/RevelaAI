@@ -22,13 +22,18 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return b.buffer.Write(p)
 }
 
-const windowsSnapshotScript = "$ErrorActionPreference='Stop'; $os=Get-CimInstance Win32_OperatingSystem; $vol=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{device=$_.DeviceID; filesystem=$_.FileSystem; total_bytes=[uint64]$_.Size; free_bytes=[uint64]$_.FreeSpace} }); [pscustomobject]@{os_version=($os.Caption + ' ' + $os.Version + ' build ' + $os.BuildNumber); memory_total_bytes=[uint64]$os.TotalVisibleMemorySize*1024; memory_free_bytes=[uint64]$os.FreePhysicalMemory*1024; volumes=$vol} | ConvertTo-Json -Depth 4 -Compress"
+const windowsSnapshotScript = `
+$ErrorActionPreference='Stop'; $os=Get-CimInstance Win32_OperatingSystem; $vol=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{device=$_.DeviceID; filesystem=$_.FileSystem; total_bytes=[uint64]$_.Size; free_bytes=[uint64]$_.FreeSpace} }); $events=@(); $warnings=@(); $adapters=@(); try { foreach($adapter in @(Get-NetAdapter -Physical -ErrorAction Stop)) { $ip=Get-NetIPConfiguration -InterfaceIndex $adapter.ifIndex -ErrorAction SilentlyContinue; $dns=Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue; $adapters += [pscustomobject]@{name=$adapter.Name; description=$adapter.InterfaceDescription; status=[string]$adapter.Status; ipv4=@($ip.IPv4Address | ForEach-Object {$_.IPAddress}); gateways=@($ip.IPv4DefaultGateway | ForEach-Object {$_.NextHop}); dns_servers=@($dns.ServerAddresses)} } } catch { $warnings += ('Network adapter inventory unavailable: ' + $_.Exception.GetType().Name) }; foreach($logName in @('System','Application')) { try { $items=@(Get-WinEvent -FilterHashtable @{LogName=$logName; Level=@(1,2); StartTime=(Get-Date).AddHours(-24)} -MaxEvents 20 -ErrorAction Stop | ForEach-Object { [pscustomobject]@{log=$logName; provider=$_.ProviderName; event_id=[uint16]$_.Id; level=[uint8]$_.Level; time_created=$_.TimeCreated.ToUniversalTime().ToString('o')} }); $events += $items } catch { if ($_.FullyQualifiedErrorId -notlike '*NoMatchingEventsFound*') { $warnings += ($logName + ' event log unavailable: ' + $_.Exception.GetType().Name) } } }; [pscustomobject]@{os_version=($os.Caption + ' ' + $os.Version + ' build ' + $os.BuildNumber); memory_total_bytes=[uint64]$os.TotalVisibleMemorySize*1024; memory_free_bytes=[uint64]$os.FreePhysicalMemory*1024; volumes=$vol; recent_errors=@($events); network_adapters=@($adapters); warnings=@($warnings)} | ConvertTo-Json -Depth 5 -Compress
+`
 
 type windowsPayload struct {
 	OSVersion        string   `json:"os_version"`
 	MemoryTotalBytes uint64   `json:"memory_total_bytes"`
 	MemoryFreeBytes  uint64   `json:"memory_free_bytes"`
 	Volumes          []Volume `json:"volumes"`
+	RecentErrors     []EventRecord `json:"recent_errors"`
+	NetworkAdapters  []NetworkAdapter `json:"network_adapters"`
+	Warnings         []string `json:"warnings"`
 }
 
 func Collect() (Snapshot, error) {
@@ -64,6 +69,9 @@ func Collect() (Snapshot, error) {
 	snapshot.MemoryTotalBytes = payload.MemoryTotalBytes
 	snapshot.MemoryFreeBytes = payload.MemoryFreeBytes
 	if payload.Volumes != nil { snapshot.Volumes = payload.Volumes }
+	if payload.RecentErrors != nil { snapshot.RecentErrors = payload.RecentErrors }
+	if payload.NetworkAdapters != nil { snapshot.NetworkAdapters = payload.NetworkAdapters }
+	snapshot.Warnings = append(snapshot.Warnings, payload.Warnings...)
 	if snapshot.OSVersion == "" { snapshot.Warnings = append(snapshot.Warnings, "Windows version metadata was unavailable.") }
 	return snapshot, nil
 }
