@@ -108,6 +108,15 @@ def _voice_sync(
         hub="auto",
         payload={"voiceTranscript": heard},
     )
+    allow_agrodoctor_tools = False
+    if _interaction.get("hub") == "shamba":
+        _agro_entitlement, agro_entitlement_error = check_entitlement(
+            authorization,
+            hub="shamba",
+            feature="advanced_analytics",
+            timeout_seconds=1.0,
+        )
+        allow_agrodoctor_tools = agro_entitlement_error is None
     previous_context = (previous_context + [brain_context])[-MAX_HISTORY:]
     mark_core_usage("global_brain_adapter", "voice_transcript_context", "success")
     intent = classify_intent(heard)
@@ -187,6 +196,7 @@ def _voice_sync(
             user_id=subject,
             allow_genesis_tools=allow_genesis_tools,
             allow_automation_tools=allow_automation_tools,
+            allow_agrodoctor_tools=allow_agrodoctor_tools,
             authorization=authorization,
         )
     except Exception:
