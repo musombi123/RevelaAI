@@ -98,7 +98,7 @@ def _irrigation(arguments: dict[str, Any]) -> dict[str, Any]:
     area_m2, area_ha, area_unit = _area(arguments)
     et0 = _number(arguments, "reference_et_mm_day", minimum=0.0, maximum=30)
     kc = _number(arguments, "crop_coefficient", minimum=0.0, maximum=3.0)
-    rainfall = _number(arguments, "effective_rainfall_mm_day", minimum=0.0, maximum=100, default=0.0)
+    rainfall = _number(arguments, "effective_rainfall_mm_day", minimum=0.0, maximum=100)
     efficiency = _number(arguments, "application_efficiency_percent", minimum=1.0, maximum=100)
     crop_et = et0 * kc
     net_depth = max(0.0, crop_et - rainfall)
@@ -268,7 +268,7 @@ AGRODOCTOR_TOOL_DECLARATIONS: tuple[dict[str, Any], ...] = (
                 "effective_rainfall_mm_day": {"type": "number", "description": "Effective rainfall in mm/day; defaults to zero only when explicitly absent."},
                 "application_efficiency_percent": {"type": "number", "description": "Irrigation application efficiency from 1 to 100 percent."},
             },
-            "required": ["area_value", "area_unit", "reference_et_mm_day", "crop_coefficient", "application_efficiency_percent"],
+            "required": ["area_value", "area_unit", "reference_et_mm_day", "crop_coefficient", "effective_rainfall_mm_day", "application_efficiency_percent"],
         },
     },
     {
