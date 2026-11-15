@@ -47,6 +47,7 @@ from fastapi_routes.usect_contracts import router as usect_contracts_router
 from fastapi_routes.platform_hubs import router as platform_hubs_router
 from fastapi_routes.users import router as users_router
 from fastapi_routes.vision import router as vision_router
+from fastapi_routes.agrodoctor import router as agrodoctor_router
 from fastapi_routes.voice import router as voice_router
 from fastapi_routes.whatsapp import router as whatsapp_router
 
@@ -388,5 +389,6 @@ app.include_router(uncopyable_router)
 app.include_router(fastapi_hub_router)
 app.include_router(living_brain_router)
 app.include_router(vision_router)
+app.include_router(agrodoctor_router)
 app.include_router(whatsapp_router)
 app.include_router(voice_router)
