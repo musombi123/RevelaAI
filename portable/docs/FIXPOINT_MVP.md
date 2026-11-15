@@ -45,7 +45,7 @@ Initial buyer: independent computer repair technicians and small IT service prov
 
 - System overview: OS/build, CPU, memory and storage capacity.
 - Storage: available capacity, supported health indicators and relevant system errors. Do not claim SMART health when the platform or device does not expose it.
-- Startup and services: inventory and status only; do not disable or change entries automatically.
+- Startup and services: service-state inventory for a fixed Windows allowlist (RPC, Event Log, Base Filtering Engine, Defender and selected supporting services); report only evidence-backed state observations. Startup inventory remains a later collector task. Never start, stop, enable, disable or reconfigure services automatically.
 - Reliability: bounded Windows System/Application Critical and Error event samples, repeated provider/event-ID correlation, and application crash evidence. Event message text is excluded from the exported report.
 - Network: physical adapter status, local IPv4 addresses, configured gateway and DNS server inventory; no external connectivity probes or scanning. Missing configuration is reported as an informational observation.
 - Software inventory: installed package metadata from supported platform sources.
