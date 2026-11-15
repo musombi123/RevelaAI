@@ -495,6 +495,15 @@ def _analyze_sync(payload: dict[str, Any], headers: Mapping[str, str]):
             hub=payload.get("hub") or "auto",
             payload={"visionDescription": reply, "vision": True},
         )
+        allow_agrodoctor_tools = False
+        if _interaction.get("hub") == "shamba":
+            _agro_entitlement, agro_entitlement_error = check_entitlement(
+                authorization,
+                hub="shamba",
+                feature="advanced_analytics",
+                timeout_seconds=1.0,
+            )
+            allow_agrodoctor_tools = agro_entitlement_error is None
         mark_core_usage("global_brain_adapter", "vision_chat_context", "success")
         chat_result = process_message(
             message=followup_message,
@@ -504,6 +513,7 @@ def _analyze_sync(payload: dict[str, Any], headers: Mapping[str, str]):
             user_id=str(user_id),
             allow_genesis_tools=allow_genesis_tools,
             allow_automation_tools=allow_automation_tools,
+            allow_agrodoctor_tools=allow_agrodoctor_tools,
             authorization=authorization,
         )
         if isinstance(chat_result, dict):
