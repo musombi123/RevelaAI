@@ -44,3 +44,35 @@ func TestAssessRejectsInvalidVolumeMeasurementAsCoverageGap(t *testing.T) {
 	for _, finding := range report.Findings { if finding.RuleID == "FIX-COV-003" { found = true } }
 	if !found { t.Fatalf("invalid volume coverage finding missing: %+v", report.Findings) }
 }
+
+func TestAssessCorrelatesRepeatedWindowsErrors(t *testing.T) {
+	now := time.Now().UTC()
+	events := []EventRecord{
+		{Log:"System", Provider:"Disk", EventID:7, Level:2, TimeCreated:now},
+		{Log:"System", Provider:"Disk", EventID:7, Level:2, TimeCreated:now.Add(time.Minute)},
+		{Log:"System", Provider:"Disk", EventID:7, Level:2, TimeCreated:now.Add(2*time.Minute)},
+		{Log:"Application", Provider:"Other", EventID:1000, Level:2, TimeCreated:now},
+	}
+	report := Assess(Snapshot{RecentErrors:events}, now)
+	found := false
+	for _, finding := range report.Findings {
+		if finding.RuleID == "FIX-REL-001" && finding.Component == "reliability" {
+			found = true
+			if finding.Severity != "low" { t.Fatalf("severity=%s", finding.Severity) }
+		}
+	}
+	if !found { t.Fatalf("repeated event finding missing: %+v", report.Findings) }
+}
+
+func TestAssessRaisesSeverityForFrequentRepeatedErrors(t *testing.T) {
+	now := time.Now().UTC()
+	events := make([]EventRecord, 5)
+	for i := range events {
+		events[i] = EventRecord{Log:"System", Provider:"Disk", EventID:7, Level:2, TimeCreated:now.Add(time.Duration(i)*time.Minute)}
+	}
+	report := Assess(Snapshot{RecentErrors:events}, now)
+	for _, finding := range report.Findings {
+		if finding.RuleID == "FIX-REL-001" && finding.Severity == "medium" { return }
+	}
+	t.Fatalf("expected medium repeated-error finding: %+v", report.Findings)
+}
