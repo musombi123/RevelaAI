@@ -1115,8 +1115,8 @@ def process_message(
     language: str = "",
     allow_genesis_tools: bool = False,
     allow_automation_tools: bool = False,
-    allow_agrodoctor_tools: bool = False,
     authorization: str = "",
+    allow_agrodoctor_tools: bool = False,
 ) -> dict:
     """
     Execute the RevelaAI intelligence pipeline.
