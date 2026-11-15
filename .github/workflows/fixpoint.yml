@@ -70,4 +70,5 @@ jobs:
           if (-not $report.snapshot.os_version) { throw "Windows OS version telemetry missing" }
           if ($null -eq $report.snapshot.network_adapters) { throw "Network adapter collection field missing" }
           if ($null -eq $report.snapshot.recent_errors) { throw "Event-log collection field missing" }
+          if ($null -eq $report.snapshot.services) { throw "Windows service collection field missing" }
           Write-Host "FixPoint Windows runtime smoke test passed."
