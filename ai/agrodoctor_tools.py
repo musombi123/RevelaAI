@@ -265,7 +265,7 @@ AGRODOCTOR_TOOL_DECLARATIONS: tuple[dict[str, Any], ...] = (
                 "area_unit": {"type": "string", "enum": ["square_meter", "hectare", "acre"]},
                 "reference_et_mm_day": {"type": "number", "description": "Reference evapotranspiration in mm/day."},
                 "crop_coefficient": {"type": "number", "description": "Crop coefficient (Kc) for the current crop stage."},
-                "effective_rainfall_mm_day": {"type": "number", "description": "Effective rainfall in mm/day; defaults to zero only when explicitly absent."},
+                "effective_rainfall_mm_day": {"type": "number", "description": "Effective rainfall in mm/day; provide an explicit measured or sourced value, including 0 when appropriate."},
                 "application_efficiency_percent": {"type": "number", "description": "Irrigation application efficiency from 1 to 100 percent."},
             },
             "required": ["area_value", "area_unit", "reference_et_mm_day", "crop_coefficient", "effective_rainfall_mm_day", "application_efficiency_percent"],
