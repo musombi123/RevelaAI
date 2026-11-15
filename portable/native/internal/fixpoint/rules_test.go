@@ -44,3 +44,59 @@ func TestAssessRejectsInvalidVolumeMeasurementAsCoverageGap(t *testing.T) {
 	for _, finding := range report.Findings { if finding.RuleID == "FIX-COV-003" { found = true } }
 	if !found { t.Fatalf("invalid volume coverage finding missing: %+v", report.Findings) }
 }
+
+func TestAssessCorrelatesRepeatedWindowsErrors(t *testing.T) {
+	now := time.Now().UTC()
+	events := []EventRecord{
+		{Log:"System", Provider:"Disk", EventID:7, Level:2, TimeCreated:now},
+		{Log:"System", Provider:"Disk", EventID:7, Level:2, TimeCreated:now.Add(time.Minute)},
+		{Log:"System", Provider:"Disk", EventID:7, Level:2, TimeCreated:now.Add(2*time.Minute)},
+		{Log:"Application", Provider:"Other", EventID:1000, Level:2, TimeCreated:now},
+	}
+	report := Assess(Snapshot{RecentErrors:events}, now)
+	found := false
+	for _, finding := range report.Findings {
+		if finding.RuleID == "FIX-REL-001" && finding.Component == "reliability" {
+			found = true
+			if finding.Severity != "low" { t.Fatalf("severity=%s", finding.Severity) }
+		}
+	}
+	if !found { t.Fatalf("repeated event finding missing: %+v", report.Findings) }
+}
+
+func TestAssessRaisesSeverityForFrequentRepeatedErrors(t *testing.T) {
+	now := time.Now().UTC()
+	events := make([]EventRecord, 5)
+	for i := range events {
+		events[i] = EventRecord{Log:"System", Provider:"Disk", EventID:7, Level:2, TimeCreated:now.Add(time.Duration(i)*time.Minute)}
+	}
+	report := Assess(Snapshot{RecentErrors:events}, now)
+	for _, finding := range report.Findings {
+		if finding.RuleID == "FIX-REL-001" && finding.Severity == "medium" { return }
+	}
+	t.Fatalf("expected medium repeated-error finding: %+v", report.Findings)
+}
+
+func TestAssessReportsMissingGatewayAndDNSWithoutRepair(t *testing.T) {
+	report := Assess(Snapshot{NetworkAdapters: []NetworkAdapter{{
+		Name:"Ethernet", Status:"Up", IPv4:[]string{"192.0.2.10"},
+		Gateways:[]string{}, DNSServers:[]string{},
+	}}}, time.Now().UTC())
+	foundGateway, foundDNS := false, false
+	for _, finding := range report.Findings {
+		if finding.RuleID == "FIX-NET-001" { foundGateway = true }
+		if finding.RuleID == "FIX-NET-002" { foundDNS = true }
+		if finding.Component == "network" && finding.Repair != "none_read_only_mvp" {
+			t.Fatalf("network finding unexpectedly offers repair: %+v", finding)
+		}
+	}
+	if !foundGateway || !foundDNS { t.Fatalf("missing network findings: %+v", report.Findings) }
+}
+
+func TestAssessDoesNotTreatDisconnectedAdapterAsConfirmedFault(t *testing.T) {
+	report := Assess(Snapshot{NetworkAdapters: []NetworkAdapter{{Name:"Wi-Fi", Status:"Disconnected"}}}, time.Now().UTC())
+	for _, finding := range report.Findings {
+		if finding.RuleID == "FIX-NET-003" && finding.Severity == "informational" { return }
+	}
+	t.Fatalf("expected informational offline observation: %+v", report.Findings)
+}
