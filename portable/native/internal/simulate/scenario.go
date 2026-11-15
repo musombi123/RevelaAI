@@ -4,6 +4,7 @@
 package simulate
 
 import (
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -80,7 +81,12 @@ func Run(name string) (Report, error) {
 		return Report{}, fmt.Errorf("unknown scenario %q (choose auth-failure-burst, startup-entry, or vpn-observation)", name)
 	}
 
-	sum := sha256.Sum256([]byte(name + "|" + raw + "|" + now.Format(time.RFC3339Nano)))
+	nonce := make([]byte, 16)
+	if _, err := cryptorand.Read(nonce); err != nil {
+		return Report{}, fmt.Errorf("generate unique finding identifier: %w", err)
+	}
+	identity := append([]byte(name + "|" + raw + "|" + now.Format(time.RFC3339Nano) + "|"), nonce...)
+	sum := sha256.Sum256(identity)
 	report.Finding = contract.Finding{
 		SchemaVersion: contract.SchemaVersion,
 		ID: "field-" + hex.EncodeToString(sum[:8]),
