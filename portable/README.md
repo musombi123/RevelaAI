@@ -236,7 +236,7 @@ The FixPoint product work reuses the existing native Go Field Engine and does no
 ```sh
 go -C native test ./...
 go -C native build -trimpath -o fixpoint ./cmd/fixpoint
-./fixpoint scan --out ./data/fixpoint-report.json
+./fixpoint scan --authorized --out ./data/fixpoint-report.json
 ```
 
 The first profile reports OS, processor count, available physical memory and fixed-volume capacity where supported. It applies stable deterministic rules and emits a JSON report. It is read-only; repair adapters are not part of this first increment. See native/README.md and docs/FIXPOINT_MVP.md.
