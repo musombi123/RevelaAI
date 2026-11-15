@@ -22,13 +22,17 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return b.buffer.Write(p)
 }
 
-const windowsSnapshotScript = "$ErrorActionPreference='Stop'; $os=Get-CimInstance Win32_OperatingSystem; $vol=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{device=$_.DeviceID; filesystem=$_.FileSystem; total_bytes=[uint64]$_.Size; free_bytes=[uint64]$_.FreeSpace} }); [pscustomobject]@{os_version=($os.Caption + ' ' + $os.Version + ' build ' + $os.BuildNumber); memory_total_bytes=[uint64]$os.TotalVisibleMemorySize*1024; memory_free_bytes=[uint64]$os.FreePhysicalMemory*1024; volumes=$vol} | ConvertTo-Json -Depth 4 -Compress"
+const windowsSnapshotScript = `
+$ErrorActionPreference='Stop'; $os=Get-CimInstance Win32_OperatingSystem; $vol=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{device=$_.DeviceID; filesystem=$_.FileSystem; total_bytes=[uint64]$_.Size; free_bytes=[uint64]$_.FreeSpace} }); $events=@(); $warnings=@(); foreach($logName in @('System','Application')) { try { $items=@(Get-WinEvent -FilterHashtable @{LogName=$logName; Level=@(1,2); StartTime=(Get-Date).AddHours(-24)} -MaxEvents 20 -ErrorAction Stop | ForEach-Object { [pscustomobject]@{log=$logName; provider=$_.ProviderName; event_id=[uint16]$_.Id; level=[uint8]$_.Level; time_created=$_.TimeCreated.ToUniversalTime().ToString('o')} }); $events += $items } catch { $warnings += ($logName + ' event log unavailable: ' + $_.Exception.GetType().Name) } }; [pscustomobject]@{os_version=($os.Caption + ' ' + $os.Version + ' build ' + $os.BuildNumber); memory_total_bytes=[uint64]$os.TotalVisibleMemorySize*1024; memory_free_bytes=[uint64]$os.FreePhysicalMemory*1024; volumes=$vol; recent_errors=@($events); warnings=@($warnings)} | ConvertTo-Json -Depth 5 -Compress
+`
 
 type windowsPayload struct {
 	OSVersion        string   `json:"os_version"`
 	MemoryTotalBytes uint64   `json:"memory_total_bytes"`
 	MemoryFreeBytes  uint64   `json:"memory_free_bytes"`
 	Volumes          []Volume `json:"volumes"`
+	RecentErrors     []EventRecord `json:"recent_errors"`
+	Warnings         []string `json:"warnings"`
 }
 
 func Collect() (Snapshot, error) {
@@ -64,6 +68,8 @@ func Collect() (Snapshot, error) {
 	snapshot.MemoryTotalBytes = payload.MemoryTotalBytes
 	snapshot.MemoryFreeBytes = payload.MemoryFreeBytes
 	if payload.Volumes != nil { snapshot.Volumes = payload.Volumes }
+	if payload.RecentErrors != nil { snapshot.RecentErrors = payload.RecentErrors }
+	snapshot.Warnings = append(snapshot.Warnings, payload.Warnings...)
 	if snapshot.OSVersion == "" { snapshot.Warnings = append(snapshot.Warnings, "Windows version metadata was unavailable.") }
 	return snapshot, nil
 }
