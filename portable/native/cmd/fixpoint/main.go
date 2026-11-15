@@ -9,17 +9,21 @@ import (
 	"time"
 
 	"github.com/musombi123/revela-field-engine/internal/fixpoint"
+	"github.com/musombi123/revela-field-engine/internal/guardian"
 )
 
 func main() {
 	if len(os.Args) < 2 || os.Args[1] != "scan" {
 		fmt.Fprintln(os.Stderr, "FixPoint Field — Diagnose with evidence. Repair with control.")
-		fmt.Fprintln(os.Stderr, "Usage: fixpoint scan [--out report.json]")
+		fmt.Fprintln(os.Stderr, "Usage: fixpoint scan --authorized [--out report.json]")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet("scan", flag.ExitOnError)
 	outPath := fs.String("out", "", "optional new JSON report path; existing files are never overwritten")
-	_ = fs.Parse(os.Args[2:])
+	authorized := fs.Bool("authorized", false, "confirm you own or are authorised to inspect this computer")
+	if err := fs.Parse(os.Args[2:]); err != nil { fail(err) }
+	decision := guardian.Evaluate(guardian.Request{Action: "system_inventory", Scope: "local", Authorized: *authorized})
+	if !decision.Allowed { fail(fmt.Errorf("Guardian denied FixPoint scan: %s", decision.Reason)) }
 	snapshot, err := fixpoint.Collect()
 	if err != nil { fail(err) }
 	report := fixpoint.Assess(snapshot, time.Now().UTC())
