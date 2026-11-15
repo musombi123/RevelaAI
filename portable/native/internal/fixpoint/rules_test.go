@@ -26,8 +26,8 @@ func TestAssessReportsLowDiskAndMemory(t *testing.T) {
 
 func TestAssessDoesNotCallMissingTelemetryHealthy(t *testing.T) {
 	report := Assess(Snapshot{CPUCores: 2}, time.Now().UTC())
-	if len(report.Findings) != 2 { t.Fatalf("expected two coverage findings, got %d", len(report.Findings)) }
-	if report.Findings[0].RuleID != "FIX-COV-001" || report.Findings[1].RuleID != "FIX-COV-002" {
+	if len(report.Findings) != 3 { t.Fatalf("expected three coverage findings, got %d", len(report.Findings)) }
+	if report.Findings[0].RuleID != "FIX-COV-001" || report.Findings[1].RuleID != "FIX-COV-002" || report.Findings[2].RuleID != "FIX-COV-004" {
 		t.Fatalf("unexpected coverage findings: %+v", report.Findings)
 	}
 }
