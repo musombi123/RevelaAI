@@ -118,7 +118,7 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 		key := fmt.Sprintf("%s|%s|%d", event.Log, event.Provider, event.EventID)
 		eventGroups[key] = append(eventGroups[key], event)
 	}
-	for key, events := range eventGroups {
+	for _, events := range eventGroups {
 		if len(events) < 3 { continue }
 		severity := "low"
 		if len(events) >= 5 { severity = "medium" }
@@ -127,7 +127,6 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 			"The same Windows event source and event ID appeared at least three times in the bounded recent-error sample. This is a correlation signal, not a diagnosis of root cause.",
 			fmt.Sprintf("log=%s provider=%s event_id=%d sampled_occurrences=%d sample_window=24h", first.Log, first.Provider, first.EventID, len(events)),
 			"Review the matching event entries and correlate their timestamps with the user's reported symptoms before selecting a repair.", "medium")
-		_ = key
 	}
 
 	sort.Slice(findings, func(i, j int) bool {
@@ -157,6 +156,7 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 			"Storage capacity data is not SMART health and does not establish physical disk condition.",
 			"Unavailable telemetry is reported as a coverage gap, not interpreted as a healthy result.",
 			"Recent event-log inspection samples at most 20 critical/error events per supported log and excludes event message text.",
+			"Network adapter findings are informational configuration observations; no external connectivity probes or network changes are performed.",
 		},
 	}
 }
