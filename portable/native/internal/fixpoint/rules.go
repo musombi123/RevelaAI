@@ -3,6 +3,7 @@ package fixpoint
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -75,6 +76,38 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 			add("FIX-DISK-003", "medium", "storage", "Storage capacity is becoming constrained",
 				"The volume has less than 15% free capacity.",
 				evidence, "Monitor growth and review removable or backed-up data before capacity becomes critical.", "high")
+		}
+	}
+
+	// Network configuration is observational only. A disconnected interface may be
+	// intentional, so connectivity gaps are informational rather than repair triggers.
+	if len(snapshot.NetworkAdapters) == 0 {
+		add("FIX-COV-004", "informational", "network", "Network adapter telemetry unavailable",
+			"No physical network adapter configuration was returned. Network connectivity has not been assessed.",
+			"physical_adapter_count=0", "Check Windows network-management cmdlet availability and repeat the scan.", "high")
+	} else {
+		active := 0
+		for _, adapter := range snapshot.NetworkAdapters {
+			if !strings.EqualFold(adapter.Status, "Up") { continue }
+			active++
+			if len(adapter.Gateways) == 0 {
+				add("FIX-NET-001", "informational", "network", "Active adapter has no IPv4 default gateway",
+					"The adapter reports Up but no IPv4 default gateway was returned. This may be expected on an isolated or specialized network.",
+					fmt.Sprintf("adapter=%s status=%s ipv4_count=%d gateway_count=0", adapter.Name, adapter.Status, len(adapter.IPv4)),
+					"Confirm the intended network topology and DHCP/static configuration with the device owner.", "high")
+			}
+			if len(adapter.DNSServers) == 0 {
+				add("FIX-NET-002", "informational", "network", "Active adapter has no IPv4 DNS server",
+					"The adapter reports Up but no IPv4 DNS server was returned. Name resolution may depend on another interface or a non-IPv4 configuration.",
+					fmt.Sprintf("adapter=%s status=%s dns_server_count=0", adapter.Name, adapter.Status),
+					"Review the approved DNS configuration; do not overwrite DNS settings automatically.", "high")
+			}
+		}
+		if active == 0 {
+			add("FIX-NET-003", "informational", "network", "No physical network adapter reports Up",
+				"None of the enumerated physical network adapters reports an Up state. The device may intentionally be offline or disconnected.",
+				fmt.Sprintf("physical_adapter_count=%d", len(snapshot.NetworkAdapters)),
+				"Check cabling, Wi-Fi state and the user's intended connectivity before changing any adapter settings.", "high")
 		}
 	}
 
