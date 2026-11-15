@@ -3,6 +3,7 @@ package fixpoint
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -78,12 +79,63 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 		}
 	}
 
+	// Network configuration is observational only. A disconnected interface may be
+	// intentional, so connectivity gaps are informational rather than repair triggers.
+	if len(snapshot.NetworkAdapters) == 0 {
+		add("FIX-COV-004", "informational", "network", "Network adapter telemetry unavailable",
+			"No physical network adapter configuration was returned. Network connectivity has not been assessed.",
+			"physical_adapter_count=0", "Check Windows network-management cmdlet availability and repeat the scan.", "high")
+	} else {
+		active := 0
+		for _, adapter := range snapshot.NetworkAdapters {
+			if !strings.EqualFold(adapter.Status, "Up") { continue }
+			active++
+			if len(adapter.Gateways) == 0 {
+				add("FIX-NET-001", "informational", "network", "Active adapter has no IPv4 default gateway",
+					"The adapter reports Up but no IPv4 default gateway was returned. This may be expected on an isolated or specialized network.",
+					fmt.Sprintf("adapter=%s status=%s ipv4_count=%d gateway_count=0", adapter.Name, adapter.Status, len(adapter.IPv4)),
+					"Confirm the intended network topology and DHCP/static configuration with the device owner.", "high")
+			}
+			if len(adapter.DNSServers) == 0 {
+				add("FIX-NET-002", "informational", "network", "Active adapter has no IPv4 DNS server",
+					"The adapter reports Up but no IPv4 DNS server was returned. Name resolution may depend on another interface or a non-IPv4 configuration.",
+					fmt.Sprintf("adapter=%s status=%s dns_server_count=0", adapter.Name, adapter.Status),
+					"Review the approved DNS configuration; do not overwrite DNS settings automatically.", "high")
+			}
+		}
+		if active == 0 {
+			add("FIX-NET-003", "informational", "network", "No physical network adapter reports Up",
+				"None of the enumerated physical network adapters reports an Up state. The device may intentionally be offline or disconnected.",
+				fmt.Sprintf("physical_adapter_count=%d", len(snapshot.NetworkAdapters)),
+				"Check cabling, Wi-Fi state and the user's intended connectivity before changing any adapter settings.", "high")
+		}
+	}
+
+	// Correlate repeated event IDs by log/provider within the sampled 24-hour window.
+	// Event messages are deliberately not collected because they may contain user data.
+	eventGroups := map[string][]EventRecord{}
+	for _, event := range snapshot.RecentErrors {
+		key := fmt.Sprintf("%s|%s|%d", event.Log, event.Provider, event.EventID)
+		eventGroups[key] = append(eventGroups[key], event)
+	}
+	for _, events := range eventGroups {
+		if len(events) < 3 { continue }
+		severity := "low"
+		if len(events) >= 5 { severity = "medium" }
+		first := events[0]
+		add("FIX-REL-001", severity, "reliability", "Repeated Windows event errors",
+			"The same Windows event source and event ID appeared at least three times in the bounded recent-error sample. This is a correlation signal, not a diagnosis of root cause.",
+			fmt.Sprintf("log=%s provider=%s event_id=%d sampled_occurrences=%d sample_window=24h", first.Log, first.Provider, first.EventID, len(events)),
+			"Review the matching event entries and correlate their timestamps with the user's reported symptoms before selecting a repair.", "medium")
+	}
+
 	sort.Slice(findings, func(i, j int) bool {
 		rank := map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
 		if rank[findings[i].Severity] != rank[findings[j].Severity] {
 			return rank[findings[i].Severity] < rank[findings[j].Severity]
 		}
-		return findings[i].RuleID < findings[j].RuleID
+		if findings[i].RuleID != findings[j].RuleID { return findings[i].RuleID < findings[j].RuleID }
+		return findings[i].Evidence < findings[j].Evidence
 	})
 	summary := Summary{Findings: len(findings)}
 	for _, finding := range findings {
@@ -103,6 +155,8 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 			"Low disk capacity and memory pressure are indicators, not proof of a hardware defect.",
 			"Storage capacity data is not SMART health and does not establish physical disk condition.",
 			"Unavailable telemetry is reported as a coverage gap, not interpreted as a healthy result.",
+			"Recent event-log inspection samples at most 20 critical/error events per supported log and excludes event message text.",
+			"Network adapter findings are informational configuration observations; no external connectivity probes or network changes are performed.",
 		},
 	}
 }

@@ -14,7 +14,7 @@ func Collect() (Snapshot, error) {
 	return Snapshot{
 		CollectedAt: time.Now().UTC(), Hostname: host, OS: runtime.GOOS,
 		Architecture: runtime.GOARCH, CPUCores: runtime.NumCPU(),
-		Volumes: []Volume{}, Warnings: []string{
+		Volumes: []Volume{}, RecentErrors: []EventRecord{}, NetworkAdapters: []NetworkAdapter{}, Warnings: []string{
 			"Detailed FixPoint host telemetry is currently implemented for Windows; this platform received a minimal host snapshot only.",
 		},
 	}, nil

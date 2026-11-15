@@ -13,6 +13,23 @@ type Volume struct {
 	FreeBytes  uint64  `json:"free_bytes"`
 }
 
+type NetworkAdapter struct {
+	Name string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Status string `json:"status"`
+	IPv4 []string `json:"ipv4"`
+	Gateways []string `json:"gateways"`
+	DNSServers []string `json:"dns_servers"`
+}
+
+type EventRecord struct {
+	Log string `json:"log"`
+	Provider string `json:"provider"`
+	EventID uint16 `json:"event_id"`
+	Level uint8 `json:"level"`
+	TimeCreated time.Time `json:"time_created"`
+}
+
 type Snapshot struct {
 	CollectedAt       time.Time `json:"collected_at"`
 	Hostname          string    `json:"hostname"`
@@ -23,6 +40,8 @@ type Snapshot struct {
 	MemoryTotalBytes  uint64    `json:"memory_total_bytes,omitempty"`
 	MemoryFreeBytes   uint64    `json:"memory_free_bytes,omitempty"`
 	Volumes           []Volume  `json:"volumes"`
+	RecentErrors      []EventRecord `json:"recent_errors"`
+	NetworkAdapters   []NetworkAdapter `json:"network_adapters"`
 	Warnings          []string  `json:"warnings"`
 }
 
