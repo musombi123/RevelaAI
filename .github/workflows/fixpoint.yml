@@ -2,7 +2,7 @@ name: FixPoint model-free diagnostic MVP
 
 on:
   push:
-    branches: [main, "feat/fixpoint-model-free-product"]
+    branches: [main, "feat/fixpoint-*"]
     paths:
       - "portable/native/**"
       - ".github/workflows/fixpoint.yml"
