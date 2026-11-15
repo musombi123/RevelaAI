@@ -55,3 +55,11 @@ def test_rejects_nan_and_unknown_tool():
         run_tool("farm_budget", {"area_ha": float("nan")})
     with pytest.raises(AgroDoctorInputError):
         run_tool("not_a_tool", {})
+
+
+def test_agrodoctor_router_is_mounted_in_native_asgi_app():
+    from asgi import app
+
+    paths = {route.path for route in app.routes if getattr(route, "path", None)}
+    assert "/api/agrodoctor/tools" in paths
+    assert "/api/agrodoctor/tools/{tool_name}" in paths
