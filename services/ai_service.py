@@ -1115,6 +1115,7 @@ def process_message(
     language: str = "",
     allow_genesis_tools: bool = False,
     allow_automation_tools: bool = False,
+    allow_agrodoctor_tools: bool = False,
     authorization: str = "",
 ) -> dict:
     """
@@ -1826,6 +1827,17 @@ def process_message(
     )
 
     model_system_prompt += "\n\n" + tool_catalog_prompt()
+    if allow_agrodoctor_tools:
+        model_system_prompt += (
+            "\n\nAGRODOCTOR SPECIALIST TOOL POLICY:\n"
+            "You have access to deterministic agricultural calculators for fertilizer product mass, daily irrigation water budget, theoretical plant population, seed rate from seed-lot data, and farm profitability. Use a calculator when its required measured inputs are available; ask for missing inputs instead of guessing. "
+            "Never invent crop-specific target rates, crop coefficients, weather values, seed test results, market prices, soil test values, or pesticide instructions. "
+            "A fertilizer calculator only converts a user-supplied nutrient target and label percentage into product mass; it does not recommend the target rate. "
+            "The irrigation calculator requires reference ET, crop coefficient, effective rainfall and application efficiency supplied by a reliable source or the user. "
+            "The plant-population result is theoretical and excludes field losses. Seed rate requires a valid seed-lot germination and purity test. Profitability is a scenario estimate based only on supplied values. "
+            "Clearly label assumptions and do not present a calculator result as a diagnosis, field measurement, guarantee, or professional agronomic prescription.\n"
+        )
+
     model_system_prompt += (
         "\n\nGEMINI GENERAL TOOL RUNTIME POLICY:\n"
         "Gemini is the primary reasoning and tool-selection model for every text, voice-transcript and vision-chat handoff. Consider the registered tools on every turn, but invoke only a tool that materially helps the request. "
@@ -1860,6 +1872,7 @@ def process_message(
     model_function_declarations: list[dict[str, Any]] = gemini_tool_declarations(
         include_privileged=bool(user_id and core_mesh_operator_allowed(user_id) and allow_genesis_tools),
         include_automation=bool(allow_automation_tools),
+        include_agrodoctor=bool(allow_agrodoctor_tools and user_id),
     )
     genesis_tool_execution: dict[str, Any] | None = None
     genesis_tools_enabled = (
