@@ -52,7 +52,7 @@ func Collect() (Snapshot, error) {
 		snapshot.Warnings = append(snapshot.Warnings, "PowerShell was not found; Windows OS, memory and volume telemetry could not be collected.")
 		return snapshot, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsSnapshotScript)
 	cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "WINDIR=" + os.Getenv("WINDIR"), "PATH=" + os.Getenv("PATH")}
