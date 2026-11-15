@@ -46,7 +46,7 @@ Initial buyer: independent computer repair technicians and small IT service prov
 - System overview: OS/build, CPU, memory and storage capacity.
 - Storage: available capacity, supported health indicators and relevant system errors. Do not claim SMART health when the platform or device does not expose it.
 - Startup and services: inventory and status only; do not disable or change entries automatically.
-- Reliability: selected Windows event-log error patterns and application crash evidence.
+- Reliability: bounded Windows System/Application Critical and Error event samples, repeated provider/event-ID correlation, and application crash evidence. Event message text is excluded from the exported report.
 - Network: adapter state, local IP configuration, DNS/gateway reachability checks; no external scanning.
 - Software inventory: installed package metadata from supported platform sources.
 - Vulnerability matching: reuse the signed offline feed and exact-match semantics; explicitly disclose inventory and matching coverage gaps.
