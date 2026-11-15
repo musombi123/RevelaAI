@@ -48,3 +48,26 @@ jobs:
             ${{ runner.temp }}/fixpoint-linux-amd64
           if-no-files-found: error
           retention-days: 14
+
+  windows-runtime-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+      - name: Test native packages on Windows
+        run: go -C portable/native test ./...
+      - name: Build and execute authorized FixPoint scan
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP "fixpoint.exe"
+          go -C portable/native build -trimpath -o $exe ./cmd/fixpoint
+          $raw = & $exe scan --authorized
+          if ($LASTEXITCODE -ne 0) { throw "FixPoint scan exited with code $LASTEXITCODE" }
+          $report = ($raw -join "`n") | ConvertFrom-Json
+          if ($report.schema_version -ne "fixpoint.report.v1") { throw "Unexpected FixPoint report schema" }
+          if (-not $report.snapshot.os_version) { throw "Windows OS version telemetry missing" }
+          if ($null -eq $report.snapshot.network_adapters) { throw "Network adapter collection field missing" }
+          if ($null -eq $report.snapshot.recent_errors) { throw "Event-log collection field missing" }
+          Write-Host "FixPoint Windows runtime smoke test passed."
