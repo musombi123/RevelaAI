@@ -1,0 +1,50 @@
+name: FixPoint model-free diagnostic MVP
+
+on:
+  push:
+    branches: [main, "feat/fixpoint-model-free-product"]
+    paths:
+      - "portable/native/**"
+      - ".github/workflows/fixpoint.yml"
+  pull_request:
+    paths:
+      - "portable/native/**"
+      - ".github/workflows/fixpoint.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+      - name: Test all native packages
+        run: go -C portable/native test -race ./...
+      - name: Vet all native packages
+        run: go -C portable/native vet ./...
+      - name: Build FixPoint Field for Windows x64
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: go -C portable/native build -trimpath -o "$RUNNER_TEMP/fixpoint-windows-amd64.exe" ./cmd/fixpoint
+      - name: Build FixPoint Field for Linux x64
+        env:
+          GOOS: linux
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: go -C portable/native build -trimpath -o "$RUNNER_TEMP/fixpoint-linux-amd64" ./cmd/fixpoint
+      - name: Publish build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fixpoint-field-native
+          path: |
+            ${{ runner.temp }}/fixpoint-windows-amd64.exe
+            ${{ runner.temp }}/fixpoint-linux-amd64
+          if-no-files-found: error
+          retention-days: 14
