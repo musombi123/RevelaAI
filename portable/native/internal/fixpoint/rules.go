@@ -111,6 +111,42 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 		}
 	}
 
+
+	// Service state is evidence only. FixPoint never starts, stops, enables or
+	// reconfigures services. Some Windows services are demand-started by design.
+	if len(snapshot.Services) == 0 {
+		add("FIX-COV-005", "informational", "services", "Windows service telemetry unavailable",
+			"No allowlisted Windows service state was returned. Service health has not been assessed.",
+			"service_count=0", "Check Windows CIM service inventory availability and repeat the scan.", "high")
+	} else {
+		for _, service := range snapshot.Services {
+			name := strings.TrimSpace(service.Name)
+			state := strings.TrimSpace(service.State)
+			startMode := strings.TrimSpace(service.StartMode)
+			evidence := fmt.Sprintf("service=%s state=%s start_mode=%s", name, state, startMode)
+			switch strings.ToLower(name) {
+			case "rpcss", "eventlog":
+				if !strings.EqualFold(state, "Running") || strings.EqualFold(startMode, "Disabled") {
+					add("FIX-SVC-001", "high", "services", "Core Windows service is not running",
+						"A core Windows service required by normal operating-system operation is not reported as Running or is configured as Disabled. Confirm the service state and recent system events before taking action.",
+						evidence, "Escalate for technician review. Do not change the service startup mode or state without a separate approved recovery procedure.", "high")
+				}
+			case "bfe":
+				if !strings.EqualFold(state, "Running") || strings.EqualFold(startMode, "Disabled") {
+					add("FIX-SVC-002", "medium", "security", "Base Filtering Engine is not running",
+						"The Windows Base Filtering Engine is not reported as Running. This can affect Windows Firewall and IPsec policy enforcement; managed-device policy or platform configuration may explain the state.",
+						evidence, "Verify the organisation's security policy and Windows Firewall configuration with the device owner. Do not enable or restart the service automatically.", "medium")
+				}
+			case "windefend":
+				if !strings.EqualFold(state, "Running") || strings.EqualFold(startMode, "Disabled") {
+					add("FIX-SVC-003", "informational", "security", "Microsoft Defender service is not running",
+						"Microsoft Defender Antivirus service is not reported as Running. A third-party antivirus product, passive mode or organisation policy may explain this observation; this is not proof that the device is unprotected.",
+						evidence, "Verify the active endpoint-protection product and its health in the organisation's approved security console.", "low")
+				}
+			}
+		}
+	}
+
 	// Correlate repeated event IDs by log/provider within the sampled 24-hour window.
 	// Event messages are deliberately not collected because they may contain user data.
 	eventGroups := map[string][]EventRecord{}
@@ -157,6 +193,7 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 			"Unavailable telemetry is reported as a coverage gap, not interpreted as a healthy result.",
 			"Recent event-log inspection samples at most 20 critical/error events per supported log and excludes event message text.",
 			"Network adapter findings are informational configuration observations; no external connectivity probes or network changes are performed.",
+			"Windows service checks inspect a fixed allowlist and never change service state or startup configuration.",
 		},
 	}
 }
