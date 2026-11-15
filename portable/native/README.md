@@ -105,6 +105,6 @@ go build -trimpath -o fixpoint ./cmd/fixpoint
 ./fixpoint scan --authorized --out ./data/fixpoint-report.json
 ```
 
-The initial Windows collector reads OS version, physical-memory availability and fixed-volume capacity using a fixed, bounded PowerShell query. The deterministic rules report low storage, low available memory and missing telemetry. The current MVP is read-only: it does not repair, delete, install, disable services or modify host settings. Reports disclose coverage limits and distinguish capacity indicators from physical disk health.
+The initial Windows collector reads OS version, physical-memory availability, fixed-volume capacity and a bounded sample of up to 20 Critical/Error records from each of the System and Application event logs over the previous 24 hours. Event message text is not collected. Deterministic rules report low storage, low available memory, repeated event-source/event-ID patterns and missing telemetry. The current MVP is read-only: it does not repair, delete, install, disable services or modify host settings. Reports disclose coverage limits and distinguish capacity indicators from physical disk health.
 
 No Ollama, model files, inference endpoint, model credentials or internet connection are used by FixPoint.
