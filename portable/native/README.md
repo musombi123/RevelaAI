@@ -101,8 +101,8 @@ FixPoint is being introduced as the technician-facing product workflow on top of
 ```sh
 go test ./...
 go build -trimpath -o fixpoint ./cmd/fixpoint
-./fixpoint scan
-./fixpoint scan --out ./data/fixpoint-report.json
+./fixpoint scan --authorized
+./fixpoint scan --authorized --out ./data/fixpoint-report.json
 ```
 
 The initial Windows collector reads OS version, physical-memory availability and fixed-volume capacity using a fixed, bounded PowerShell query. The deterministic rules report low storage, low available memory and missing telemetry. The current MVP is read-only: it does not repair, delete, install, disable services or modify host settings. Reports disclose coverage limits and distinguish capacity indicators from physical disk health.
