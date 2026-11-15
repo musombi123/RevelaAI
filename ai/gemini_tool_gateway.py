@@ -17,6 +17,7 @@ from threading import Lock
 from typing import Any
 
 from ai.usect_zero_tools import TOOL_CATALOG as ZERO_TOOL_CATALOG, execute_tool as execute_zero_tool, select_tool_for_message
+from ai.agrodoctor_tools import AGRODOCTOR_TOOL_BY_NAME, AGRODOCTOR_TOOL_DECLARATIONS, execute_agrodoctor_tool
 from ai.tool_registry import _gemini_schema_subset
 
 MAX_TOOL_CALLS_PER_TURN = 3
@@ -27,6 +28,7 @@ _ACTIVITY: dict[str, dict[str, Any]] = {}
 # Runtime engagement is deliberately explicit. Presence is not liveness and
 # "wired" does not mean an upstream service or device is currently available.
 CORE_ENGAGEMENT = {
+    "agrodoctor": {"module": "ai.agrodoctor_tools", "role": "deterministic agricultural calculators for crop inputs, water budgets, seed rates, plant population and farm economics", "tools": list(AGRODOCTOR_TOOL_BY_NAME)},
     "core_zero": {"module": "ai.usect_zero_tools", "role": "bounded engineering operations", "tools": ["usect_zero_*"]},
     "core_one_genesis": {"module": "ai.tool_registry", "role": "signed tool registry and sandbox dispatch", "tools": ["genesis_*"]},
     "core_two_infinite_mind": {"module": "ai.core_mesh", "role": "native Infinite Mind proposal service", "tools": ["revelaai_request_mind_evolution"]},
@@ -274,6 +276,7 @@ def gemini_tool_declarations(
     *,
     include_privileged: bool = False,
     include_automation: bool = False,
+    include_agrodoctor: bool = False,
     active_genesis: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Return only the Gemini tools enabled by this authenticated turn's grants."""
@@ -291,7 +294,11 @@ def gemini_tool_declarations(
         "revelaai_build_civilian_prototype",
         *privileged,
     }
-    source_declarations = list(GENERAL_TOOL_DECLARATIONS) + list(ZERO_DECLARATIONS)
+    source_declarations = (
+        list(GENERAL_TOOL_DECLARATIONS)
+        + list(ZERO_DECLARATIONS)
+        + (list(AGRODOCTOR_TOOL_DECLARATIONS) if include_agrodoctor else [])
+    )
     declarations: list[dict[str, Any]] = []
     for item in source_declarations:
         name = str(item.get("name") or "")
@@ -329,7 +336,11 @@ def gemini_tool_declarations(
 
 def is_gateway_tool(name: str) -> bool:
     value = str(name or "")
-    return value in {item["name"] for item in GENERAL_TOOL_DECLARATIONS} or value in ZERO_BY_NAME
+    return (
+        value in {item["name"] for item in GENERAL_TOOL_DECLARATIONS}
+        or value in ZERO_BY_NAME
+        or value in AGRODOCTOR_TOOL_BY_NAME
+    )
 
 
 def _mark(core: str, operation: str, status: str) -> None:
@@ -578,6 +589,55 @@ def _dispatch_gemini_tool_impl(name: str, arguments: dict[str, Any], *, user_id:
             entitlement = _automation_entitlement(authorization)
             if entitlement is not None:
                 return {"tool": tool_name, **entitlement}
+
+        if tool_name in AGRODOCTOR_TOOL_BY_NAME:
+            if not user_id:
+                return {"tool": tool_name, "status": "blocked", "executed": False, "reason": "authentication_required"}
+            try:
+                from services.revenue_entitlements import check_entitlement
+                _entitlement, entitlement_error = check_entitlement(
+                    authorization,
+                    hub="shamba",
+                    feature="advanced_analytics",
+                    timeout_seconds=1.0,
+                )
+            except Exception:
+                _mark("agrodoctor", tool_name, "entitlement_unavailable")
+                return {
+                    "tool": tool_name,
+                    "status": "unavailable",
+                    "executed": False,
+                    "reason": "shamba_entitlement_unavailable",
+                    "message": "Shamba advanced analytics access could not be verified. No agricultural calculation was run.",
+                }
+            if entitlement_error is not None:
+                try:
+                    entitlement_payload = json.loads(entitlement_error.body.decode("utf-8"))
+                except (ValueError, UnicodeDecodeError, AttributeError):
+                    entitlement_payload = {}
+                _mark("agrodoctor", tool_name, "entitlement_blocked")
+                return {
+                    "tool": tool_name,
+                    "status": "blocked",
+                    "executed": False,
+                    "reason": str(entitlement_payload.get("code") or "shamba_advanced_analytics_required")[:100],
+                    "message": str(entitlement_payload.get("message") or "Shamba advanced analytics entitlement is required.")[:500],
+                    "http_status": int(getattr(entitlement_error, "status_code", 402)),
+                }
+            result = execute_agrodoctor_tool(tool_name, args)
+            _mark("agrodoctor", tool_name, "success")
+            return {
+                "tool": tool_name,
+                "status": "executed",
+                "executed": True,
+                "result": _json_safe(result),
+                "safety": {
+                    "deterministic": True,
+                    "model_called": False,
+                    "external_service_called": False,
+                    "uses_only_user_supplied_inputs": True,
+                },
+            }
 
         if tool_name in ZERO_BY_NAME:
             operation = str(ZERO_BY_NAME[tool_name]["operation"])
