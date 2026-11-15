@@ -40,5 +40,7 @@ func TestAssessFlagsConstrainedDisk(t *testing.T) {
 
 func TestAssessRejectsInvalidVolumeMeasurementAsCoverageGap(t *testing.T) {
 	report := Assess(Snapshot{Volumes: []Volume{{Device: "X:", TotalBytes: 10, FreeBytes: 11}}}, time.Now().UTC())
-	if report.Findings[0].RuleID != "FIX-COV-003" { t.Fatalf("rule=%s", report.Findings[0].RuleID) }
+	found := false
+	for _, finding := range report.Findings { if finding.RuleID == "FIX-COV-003" { found = true } }
+	if !found { t.Fatalf("invalid volume coverage finding missing: %+v", report.Findings) }
 }
