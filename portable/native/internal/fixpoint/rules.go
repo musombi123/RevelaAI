@@ -78,6 +78,25 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 		}
 	}
 
+	// Correlate repeated event IDs by log/provider within the sampled 24-hour window.
+	// Event messages are deliberately not collected because they may contain user data.
+	eventGroups := map[string][]EventRecord{}
+	for _, event := range snapshot.RecentErrors {
+		key := fmt.Sprintf("%s|%s|%d", event.Log, event.Provider, event.EventID)
+		eventGroups[key] = append(eventGroups[key], event)
+	}
+	for key, events := range eventGroups {
+		if len(events) < 3 { continue }
+		severity := "low"
+		if len(events) >= 5 { severity = "medium" }
+		first := events[0]
+		add("FIX-REL-001", severity, "reliability", "Repeated Windows event errors",
+			"The same Windows event source and event ID appeared at least three times in the bounded recent-error sample. This is a correlation signal, not a diagnosis of root cause.",
+			fmt.Sprintf("log=%s provider=%s event_id=%d sampled_occurrences=%d sample_window=24h", first.Log, first.Provider, first.EventID, len(events)),
+			"Review the matching event entries and correlate their timestamps with the user's reported symptoms before selecting a repair.", "medium")
+		_ = key
+	}
+
 	sort.Slice(findings, func(i, j int) bool {
 		rank := map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
 		if rank[findings[i].Severity] != rank[findings[j].Severity] {
@@ -103,6 +122,7 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 			"Low disk capacity and memory pressure are indicators, not proof of a hardware defect.",
 			"Storage capacity data is not SMART health and does not establish physical disk condition.",
 			"Unavailable telemetry is reported as a coverage gap, not interpreted as a healthy result.",
+			"Recent event-log inspection samples at most 20 critical/error events per supported log and excludes event message text.",
 		},
 	}
 }
