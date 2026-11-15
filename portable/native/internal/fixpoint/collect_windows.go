@@ -3,6 +3,7 @@
 package fixpoint
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,13 @@ import (
 	"strings"
 	"time"
 )
+
+type cappedBuffer struct { buffer bytes.Buffer }
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.buffer.Len()+len(p) > 128*1024 { return 0, errors.New("Windows inventory response exceeded 128 KiB") }
+	return b.buffer.Write(p)
+}
 
 const windowsSnapshotScript = "$ErrorActionPreference='Stop'; $os=Get-CimInstance Win32_OperatingSystem; $vol=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{device=$_.DeviceID; filesystem=$_.FileSystem; total_bytes=[uint64]$_.Size; free_bytes=[uint64]$_.FreeSpace} }); [pscustomobject]@{os_version=($os.Caption + ' ' + $os.Version + ' build ' + $os.BuildNumber); memory_total_bytes=[uint64]$os.TotalVisibleMemorySize*1024; memory_free_bytes=[uint64]$os.FreePhysicalMemory*1024; volumes=$vol} | ConvertTo-Json -Depth 4 -Compress"
 
@@ -43,12 +51,14 @@ func Collect() (Snapshot, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsSnapshotScript)
 	cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "WINDIR=" + os.Getenv("WINDIR"), "PATH=" + os.Getenv("PATH")}
-	output, err := cmd.Output()
-	if ctx.Err() != nil { return snapshot, fmt.Errorf("Windows inventory timed out: %w", ctx.Err()) }
-	if err != nil { return snapshot, errors.New("Windows inventory command failed; no system changes were made") }
-	if len(output) > 128*1024 { return snapshot, errors.New("Windows inventory response exceeded 128 KiB") }
+	var output cappedBuffer
+	cmd.Stdout = &output
+	if err := cmd.Run(); ctx.Err() != nil { return snapshot, fmt.Errorf("Windows inventory timed out: %w", ctx.Err()) } else if err != nil {
+		if strings.Contains(err.Error(), "128 KiB") { return snapshot, err }
+		return snapshot, errors.New("Windows inventory command failed; no system changes were made")
+	}
 	var payload windowsPayload
-	decoder := json.NewDecoder(strings.NewReader(string(output)))
+	decoder := json.NewDecoder(strings.NewReader(output.buffer.String()))
 	if err := decoder.Decode(&payload); err != nil { return snapshot, fmt.Errorf("decode Windows inventory: %w", err) }
 	snapshot.OSVersion = payload.OSVersion
 	snapshot.MemoryTotalBytes = payload.MemoryTotalBytes
