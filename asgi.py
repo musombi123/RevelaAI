@@ -22,6 +22,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from fastapi_routes.agi import router as agi_router
+from fastapi_routes.agrodoctor import router as agrodoctor_router
 from fastapi_routes.humanizer import router as humanizer_router
 from fastapi_routes.ai import router as ai_router
 from fastapi_routes.automation_fabric import router as automation_fabric_router
@@ -364,6 +365,7 @@ async def fastapi_gateway_health() -> dict[str, str]:
 # the existing service modules; do not mount Flask blueprints or WSGI applications.
 app.include_router(system_router)
 app.include_router(ai_router)
+app.include_router(agrodoctor_router)
 app.include_router(stream_router)
 app.include_router(agi_router)
 app.include_router(humanizer_router)
