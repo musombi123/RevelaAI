@@ -344,6 +344,15 @@ def _ai_sync(
             payload=brain_payload,
         )
         mark_core_usage("global_brain_adapter", "build_global_context", "success")
+        allow_agrodoctor_tools = False
+        if interaction.get("hub") == "shamba":
+            _agro_entitlement, agro_entitlement_error = check_entitlement(
+                authorization,
+                hub="shamba",
+                feature="advanced_analytics",
+                timeout_seconds=1.0,
+            )
+            allow_agrodoctor_tools = agro_entitlement_error is None
         previous_context = (previous_context + [brain_context])[-MAX_HISTORY:]
         if memory_user_oid is not None:
             personalization = _load_personalization_context(memory_user_oid)
@@ -425,6 +434,7 @@ def _ai_sync(
                 language=str(brain_payload.get("language") or ""),
                 allow_genesis_tools=allow_genesis_tools,
                 allow_automation_tools=allow_automation_tools,
+                allow_agrodoctor_tools=allow_agrodoctor_tools,
                 authorization=authorization,
             )
 
