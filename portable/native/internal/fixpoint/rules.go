@@ -102,7 +102,8 @@ func Assess(snapshot Snapshot, now time.Time) Report {
 		if rank[findings[i].Severity] != rank[findings[j].Severity] {
 			return rank[findings[i].Severity] < rank[findings[j].Severity]
 		}
-		return findings[i].RuleID < findings[j].RuleID
+		if findings[i].RuleID != findings[j].RuleID { return findings[i].RuleID < findings[j].RuleID }
+		return findings[i].Evidence < findings[j].Evidence
 	})
 	summary := Summary{Findings: len(findings)}
 	for _, finding := range findings {
