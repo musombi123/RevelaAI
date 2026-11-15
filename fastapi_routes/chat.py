@@ -150,6 +150,15 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
     brain_context, interaction = build_global_context(
         message=message, hub=requested_hub, payload=payload
     )
+    allow_agrodoctor_tools = False
+    if interaction.get("hub") == "shamba":
+        _agro_entitlement, agro_entitlement_error = check_entitlement(
+            headers.get("authorization", ""),
+            hub="shamba",
+            feature="advanced_analytics",
+            timeout_seconds=1.0,
+        )
+        allow_agrodoctor_tools = agro_entitlement_error is None
     logger.info(
         "HUB INTELLIGENCE | requested=%s | hub_used=%s | hub_detected=%s",
         interaction.get("hubRequested"), interaction.get("hub"), interaction.get("hubDetected"),
@@ -183,6 +192,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
             session_id=session_id, user_id=user_id,
             allow_genesis_tools=allow_genesis_tools,
             allow_automation_tools=allow_automation_tools,
+            allow_agrodoctor_tools=allow_agrodoctor_tools,
             authorization=headers.get("authorization", ""),
         ))
         if result.get("action_required"):
