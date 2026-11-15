@@ -26,8 +26,8 @@ func TestAssessReportsLowDiskAndMemory(t *testing.T) {
 
 func TestAssessDoesNotCallMissingTelemetryHealthy(t *testing.T) {
 	report := Assess(Snapshot{CPUCores: 2}, time.Now().UTC())
-	if len(report.Findings) != 3 { t.Fatalf("expected three coverage findings, got %d", len(report.Findings)) }
-	if report.Findings[0].RuleID != "FIX-COV-001" || report.Findings[1].RuleID != "FIX-COV-002" || report.Findings[2].RuleID != "FIX-COV-004" {
+	if len(report.Findings) != 4 { t.Fatalf("expected four coverage findings, got %d", len(report.Findings)) }
+	if report.Findings[0].RuleID != "FIX-COV-001" || report.Findings[1].RuleID != "FIX-COV-002" || report.Findings[2].RuleID != "FIX-COV-004" || report.Findings[3].RuleID != "FIX-COV-005" {
 		t.Fatalf("unexpected coverage findings: %+v", report.Findings)
 	}
 }
@@ -99,4 +99,50 @@ func TestAssessDoesNotTreatDisconnectedAdapterAsConfirmedFault(t *testing.T) {
 		if finding.RuleID == "FIX-NET-003" && finding.Severity == "informational" { return }
 	}
 	t.Fatalf("expected informational offline observation: %+v", report.Findings)
+}
+
+func TestAssessFlagsStoppedCoreWindowsService(t *testing.T) {
+	report := Assess(Snapshot{Services: []ServiceStatus{
+		{Name: "RpcSs", State: "Stopped", StartMode: "Auto"},
+		{Name: "EventLog", State: "Running", StartMode: "Auto"},
+	}}, time.Now().UTC())
+	for _, finding := range report.Findings {
+		if finding.RuleID == "FIX-SVC-001" && finding.Severity == "high" {
+			if finding.Repair != "none_read_only_mvp" { t.Fatalf("unexpected repair state: %+v", finding) }
+			return
+		}
+	}
+	t.Fatalf("expected high-severity core service finding: %+v", report.Findings)
+}
+
+func TestAssessTreatsDefenderStoppedAsInformational(t *testing.T) {
+	report := Assess(Snapshot{Services: []ServiceStatus{
+		{Name: "WinDefend", State: "Stopped", StartMode: "Manual"},
+	}}, time.Now().UTC())
+	for _, finding := range report.Findings {
+		if finding.RuleID == "FIX-SVC-003" {
+			if finding.Severity != "informational" { t.Fatalf("unexpected severity: %+v", finding) }
+			return
+		}
+	}
+	t.Fatalf("expected Defender service observation: %+v", report.Findings)
+}
+
+func TestAssessReportsMissingServiceTelemetry(t *testing.T) {
+	report := Assess(Snapshot{Services: []ServiceStatus{}}, time.Now().UTC())
+	for _, finding := range report.Findings {
+		if finding.RuleID == "FIX-COV-005" { return }
+	}
+	t.Fatalf("expected service coverage finding: %+v", report.Findings)
+}
+
+func TestAssessDoesNotFlagDemandStartedWindowsUpdateService(t *testing.T) {
+	report := Assess(Snapshot{Services: []ServiceStatus{
+		{Name: "wuauserv", State: "Stopped", StartMode: "Manual"},
+	}}, time.Now().UTC())
+	for _, finding := range report.Findings {
+		if finding.Component == "services" || finding.Component == "security" {
+			t.Fatalf("demand-start service should not be flagged: %+v", finding)
+		}
+	}
 }

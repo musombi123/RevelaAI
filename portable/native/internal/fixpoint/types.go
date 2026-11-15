@@ -30,6 +30,12 @@ type EventRecord struct {
 	TimeCreated time.Time `json:"time_created"`
 }
 
+type ServiceStatus struct {
+	Name string `json:"name"`
+	State string `json:"state"`
+	StartMode string `json:"start_mode"`
+}
+
 type Snapshot struct {
 	CollectedAt       time.Time `json:"collected_at"`
 	Hostname          string    `json:"hostname"`
@@ -42,6 +48,7 @@ type Snapshot struct {
 	Volumes           []Volume  `json:"volumes"`
 	RecentErrors      []EventRecord `json:"recent_errors"`
 	NetworkAdapters   []NetworkAdapter `json:"network_adapters"`
+	Services          []ServiceStatus `json:"services"`
 	Warnings          []string  `json:"warnings"`
 }
 
