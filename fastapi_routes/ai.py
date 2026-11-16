@@ -480,9 +480,12 @@ def _ai_sync(
                 assistant_text
                 or "RevelaAI's configured text model did not return a usable answer. Please try again shortly."
             )[:1600]
+            provider_status = ai_result.get("provider_status_code")
             error_status = (
                 413
                 if error_code in {"gemini_input_too_large", "gemini_context_chunk_limit"}
+                else 429
+                if provider_status == 429
                 else 502
                 if error_code in {"gemini_output_incomplete", "gemini_output_truncated_empty"}
                 else 503
