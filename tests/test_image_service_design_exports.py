@@ -21,7 +21,7 @@ def test_design_generation_exports_png_jpg_pdf_and_stable_public_urls(monkeypatc
     )
 
     assert result["asset_type"] == "png"
-    assert set(result["downloads"]) == {"png", "jpg", "pdf"}
+    assert set(result["downloads"]) == {"png", "jpg", "pdf", "svg"}
     assert result["image_url"].endswith(".png")
     assert all(url.startswith("https://revelaai.example/ai/images/revelaai_") for url in result["downloads"].values())
     assert all((tmp_path / url.rsplit("/", 1)[-1]).is_file() for url in result["downloads"].values())

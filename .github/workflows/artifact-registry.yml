@@ -38,4 +38,4 @@ jobs:
       - name: Run artifact and adjacent regression tests
         env:
           PYTHONPATH: ${{ github.workspace }}
-        run: pytest -q tests/test_artifact_service.py tests/test_artifact_edit_service.py tests/test_workspace_documents.py tests/test_design_studio.py tests/test_productivity_exports.py tests/test_image_service_design_exports.py
+        run: pytest -q tests/test_international_design_formats.py tests/test_artifact_service.py tests/test_artifact_edit_service.py tests/test_workspace_documents.py tests/test_design_studio.py tests/test_productivity_exports.py tests/test_image_service_design_exports.py

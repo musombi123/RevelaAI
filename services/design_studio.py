@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from ai.ai_client import ask_hf
 from ai.image_prompt import extract_text
+from services.design_formats import resolve_design_preset
 
 BRAND = ("#0A74DA", "#2E8B57", "#D4AF37")
 COLORS = {
@@ -33,6 +34,21 @@ SIZES = {
     "16:9": (1920, 1080),
     "a4": (1240, 1754),
 }
+
+
+def _shape_rtl_text(value: Any) -> str:
+    """Shape Arabic and reorder mixed-direction text for Pillow's left-to-right renderer."""
+    text = str(value or "")
+    if not text:
+        return text
+    try:
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+        return get_display(arabic_reshaper.reshape(text))
+    except ImportError as exc:
+        raise RuntimeError(
+            "Arabic/RTL typography support is not installed. Install arabic-reshaper and python-bidi."
+        ) from exc
 
 
 def _hex_color(value: Any) -> str | None:
@@ -119,6 +135,20 @@ def build_design_brief(
     if ratio == "a4":
         ratio = "a4"
     width, height = SIZES.get(ratio, (1080, 1350))
+    language = str(options.get("language") or previous.get("language") or "en").strip().lower()[:24]
+    direction = str(options.get("text_direction") or previous.get("text_direction") or ("rtl" if language.split("-")[0] == "ar" else "ltr")).strip().lower()
+    if direction not in {"ltr", "rtl"}:
+        direction = "ltr"
+    preset_metadata = None
+    preset = options.get("format_preset") or options.get("preset")
+    if preset:
+        preset_metadata = resolve_design_preset(
+            preset,
+            dpi=options.get("dpi") or 150,
+            width=options.get("width"),
+            height=options.get("height"),
+        )
+        width, height = preset_metadata["width"], preset_metadata["height"]
     supplied_copy = options.get("text") or options.get("copy")
     explicit_fields = [
         str(options.get(field) or "").strip()
@@ -147,7 +177,9 @@ def build_design_brief(
         "Do not add claims, dates, phone numbers or brand names. Preserve provided copy verbatim. "
         "Only translate the supplied copy if the revision explicitly asks for translation. "
         "Use balanced whitespace and safe margins of at least 8 percent.\n"
-        f"Artifact: {template}. Aspect ratio: {ratio}. Request: {request[:1800]}. "
+        f"Artifact: {template}. Aspect ratio: {ratio}. Language: {language}. Text direction: {direction}. "
+        "Preserve the supplied language and exact wording unless the user explicitly requests translation. "
+        f"Request: {request[:1800]}. "
         f"Revision: {revision[:500]}. Supplied copy: {json.dumps(exact_lines, ensure_ascii=False)}."
     )
     model_brief: dict[str, Any] = {}
@@ -209,6 +241,9 @@ def build_design_brief(
         "aspect_ratio": ratio,
         "width": width,
         "height": height,
+        "language": language,
+        "text_direction": direction,
+        "format_preset": preset_metadata,
         "title_scale": title_scale,
         "safe_margin": 0.085,
         "editable_fields": ["title", "subtitle", "body", "footer", "palette", "font_style"],
@@ -316,7 +351,8 @@ def _draw_wrapped(draw: ImageDraw.ImageDraw, text: str, xy: tuple[int, int], fon
     for line in lines:
         box = draw.textbbox((0, 0), line, font=font)
         line_width = box[2] - box[0]
-        draw.text((x - line_width // 2 if align == "center" else x, y), line, font=font, fill=fill)
+        draw_x = x - line_width // 2 if align == "center" else (x + max_width - line_width if align == "right" else x)
+        draw.text((draw_x, y), line, font=font, fill=fill)
         y += max(1, box[3] - box[1]) + line_gap
     return y
 
@@ -355,6 +391,13 @@ def render_design(brief: dict[str, Any], background: Image.Image | None = None) 
     subtitle = str(brief.get("subtitle") or "")
     body = str(brief.get("body") or "")
     footer = str(brief.get("footer") or "")
+    text_direction = str(brief.get("text_direction") or "ltr").lower()
+    align_left = "right" if text_direction == "rtl" else "left"
+    if text_direction == "rtl":
+        title = _shape_rtl_text(title)
+        subtitle = _shape_rtl_text(subtitle)
+        body = _shape_rtl_text(body)
+        footer = _shape_rtl_text(footer)
     serif = str(brief.get("font_style") or "").lower() == "serif"
     display = str(brief.get("font_style") or "").lower() == "display"
     white = "#FFFFFF" if dark else "#10243A"
@@ -386,11 +429,11 @@ def render_design(brief: dict[str, Any], background: Image.Image | None = None) 
         x = margin * 2 + mark_size + 34
         available = right - x - margin
         name_font = _fit_font(draw, title or "Your name", int(height * .12), available, 2, display=display, serif=serif)
-        _draw_wrapped(draw, title or "Your name", (x, height // 2 - int(height * .22)), name_font, "#FFFFFF", available, 8, "left", 2)
-        _draw_wrapped(draw, subtitle, (x, height // 2 + int(height * .02)), sub_font, accent, available, 8, "left", 2)
-        _draw_wrapped(draw, body, (x, height // 2 + int(height * .16)), body_font, "#D8E4EF", available, 8, "left", 3)
+        _draw_wrapped(draw, title or "Your name", (x, height // 2 - int(height * .22)), name_font, "#FFFFFF", available, 8, align_left, 2)
+        _draw_wrapped(draw, subtitle, (x, height // 2 + int(height * .02)), sub_font, accent, available, 8, align_left, 2)
+        _draw_wrapped(draw, body, (x, height // 2 + int(height * .16)), body_font, "#D8E4EF", available, 8, align_left, 3)
         if footer:
-            _draw_wrapped(draw, footer, (x, bottom - margin // 2), tiny_font, "#FFFFFF", available, 6, "left", 2)
+            _draw_wrapped(draw, footer, (x, bottom - margin // 2), tiny_font, "#FFFFFF", available, 6, align_left, 2)
         return image
 
     if template == "certificate":
@@ -442,13 +485,13 @@ def render_design(brief: dict[str, Any], background: Image.Image | None = None) 
         _draw_pill(draw, str(brief.get("layout") or "FEATURED EVENT")[:34].upper(), (margin*1.35, margin+int(height*.035)), tiny_font, accent, "#10243A")
         y = int(height*.29)
         title_font = _fit_font(draw, title, int(min(width,height)*.13*float(brief.get("title_scale",1.0))), width-margin*3, 4, serif=serif, display=display)
-        y = _draw_wrapped(draw, title, (margin*1.35,y), title_font, white, width-margin*3, 8, "left", 4)
+        y = _draw_wrapped(draw, title, (margin*1.35,y), title_font, white, width-margin*3, 8, align_left, 4)
         if subtitle:
             y += int(height*.035)
-            y = _draw_wrapped(draw, subtitle, (margin*1.35,y), sub_font, accent, width-margin*3, 10, "left", 3)
+            y = _draw_wrapped(draw, subtitle, (margin*1.35,y), sub_font, accent, width-margin*3, 10, align_left, 3)
         if body:
             y += int(height*.045)
-            _draw_wrapped(draw, body, (margin*1.35,y), body_font, muted, width-margin*3, 12, "left", 6)
+            _draw_wrapped(draw, body, (margin*1.35,y), body_font, muted, width-margin*3, 12, align_left, 6)
         if footer:
             draw.rounded_rectangle((margin, bottom-int(height*.12), right, bottom), radius=24, fill=primary)
             _draw_wrapped(draw, footer, (width//2, bottom-int(height*.085)), tiny_font, "#FFFFFF", width-margin*3, 8, "center", 2)
@@ -460,13 +503,13 @@ def render_design(brief: dict[str, Any], background: Image.Image | None = None) 
         _draw_pill(draw, "YOU'RE INVITED", (margin*1.35, margin*1.35), tiny_font, accent, "#10243A")
         y = int(height*.19)
         title_font = _fit_font(draw, title, int(min(width,height)*.105*float(brief.get("title_scale",1.0))), width-margin*3, 4, serif=serif, display=display)
-        y = _draw_wrapped(draw, title, (margin*1.35,y), title_font, "#FFFFFF", width-margin*3, 8, "left", 4)
+        y = _draw_wrapped(draw, title, (margin*1.35,y), title_font, "#FFFFFF", width-margin*3, 8, align_left, 4)
         if subtitle:
-            _draw_wrapped(draw, subtitle, (margin*1.35,y+18), sub_font, "#F8FAFC", width-margin*3, 8, "left", 2)
+            _draw_wrapped(draw, subtitle, (margin*1.35,y+18), sub_font, "#F8FAFC", width-margin*3, 8, align_left, 2)
         panel_top = int(height*.43)
         draw.rounded_rectangle((margin, panel_top, right, bottom), radius=28, fill="#FFFFFF", outline=accent, width=3)
         if body:
-            _draw_wrapped(draw, body, (margin*1.4,panel_top+int(height*.08)), body_font, "#10243A", width-margin*2.8, 12, "left", 7)
+            _draw_wrapped(draw, body, (margin*1.4,panel_top+int(height*.08)), body_font, "#10243A", width-margin*2.8, 12, align_left, 7)
         if footer:
             draw.rounded_rectangle((margin*1.35,bottom-int(height*.13),right-margin*1.35,bottom-int(height*.035)), radius=18, fill=secondary)
             _draw_wrapped(draw, footer, (width//2,bottom-int(height*.105)), tiny_font, "#FFFFFF", width-margin*3, 8, "center", 2)
@@ -510,13 +553,13 @@ def render_design(brief: dict[str, Any], background: Image.Image | None = None) 
 
     # Safe fallback retains poster hierarchy for future registered template aliases.
     y = int(height*.25)
-    y = _draw_wrapped(draw,title,(margin*1.3,y),title_font,white,width-margin*2.6,10,"left",4)
+    y = _draw_wrapped(draw,title,(margin*1.3,y),title_font,white,width-margin*2.6,10,align_left,4)
     if subtitle:
         y += 22
-        y = _draw_wrapped(draw,subtitle,(margin*1.3,y),sub_font,accent,width-margin*2.6,8,"left",3)
+        y = _draw_wrapped(draw,subtitle,(margin*1.3,y),sub_font,accent,width-margin*2.6,8,align_left,3)
     if body:
         y += 28
-        y = _draw_wrapped(draw,body,(margin*1.3,y),body_font,muted,width-margin*2.6,10,"left",6)
+        y = _draw_wrapped(draw,body,(margin*1.3,y),body_font,muted,width-margin*2.6,10,align_left,6)
     if footer:
         _draw_wrapped(draw,footer,(width//2,bottom-margin),tiny_font,muted,width-margin*2,8,"center",2)
     return image

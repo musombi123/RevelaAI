@@ -30,6 +30,7 @@ from services.productivity_service import (
 from services.revenue_entitlements import check_entitlement
 from services.runtime_config import MAX_CONTENT_LENGTH
 from services.artifact_service import register_artifact, register_image_asset
+from services.design_formats import list_design_presets
 from services.workspace_engine import (
     analyze_dataset, edit_image, extract_code_block, markdown_to_sections,
     markdown_to_slides, parse_dataset, render_analysis_chart,
@@ -786,6 +787,24 @@ def _promotion_task(body: WorkspaceExecuteInput, user_id: str, request: Request)
         "document_preview": _download_url(request, doc["preview_file"]),
         "poster": poster, "provider": provider,
         "verification": {"required_copy_fields_present": True, "unsupported_factual_claims_prohibited": True},
+    }
+
+
+
+
+
+@router.get("/formats")
+def workspace_design_formats():
+    """List supported international size presets with trim and pixel dimensions."""
+    presets = list_design_presets()
+    return {
+        "status": "success",
+        "dpi_default": 150,
+        "paper_unit": "mm",
+        "presets": presets,
+        "export_formats": ["PDF", "PNG", "JPG", "SVG", "PPTX", "DOCX", "XLSX", "Canva link"],
+        "print_options": {"bleed_mm": {"minimum": 0, "maximum": 10, "recommended_default": 3}, "crop_marks": True},
+        "text_options": {"language_codes": ["en", "sw", "ar", "fr"], "directions": ["ltr", "rtl"]},
     }
 
 

@@ -1,6 +1,8 @@
 """Framework-neutral image and design studio service."""
 from __future__ import annotations
 
+import base64
+import io
 import logging
 import os
 import re
@@ -13,6 +15,7 @@ from ai.ai_client import generate_hf_image
 from ai.image_prompt import build_image_prompt
 from ai.svg_designer import generate_svg
 from services.design_studio import build_design_brief, enhance_illustration_prompt, render_design
+from services.design_formats import make_print_canvas, resolve_design_preset, MAX_SIDE_PX, MAX_PIXELS
 from services.runtime_config import IMAGE_DIR
 from services.ai_service import detect_capability
 
@@ -43,8 +46,8 @@ def _optional_int(value: Any, label: str) -> int | None:
         parsed = int(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Image {label} must be an integer.") from exc
-    if parsed < 1 or parsed > 2600:
-        raise ValueError(f"Image {label} must be between 1 and 2600 pixels.")
+    if parsed < 1 or parsed > MAX_SIDE_PX:
+        raise ValueError(f"Image {label} must be between 1 and {MAX_SIDE_PX} pixels.")
     return parsed
 
 
@@ -55,7 +58,7 @@ def parse_image_options(source: Any) -> dict[str, Any]:
     ratio = str(source.get("aspect_ratio") or source.get("image_aspect_ratio") or "").strip().lower()
     if ratio:
         if ratio not in {"1:1", "4:5", "9:16", "16:9", "a4"}:
-            raise ValueError("Choose a supported canvas: 1:1, 4:5, 9:16, 16:9 or A4.")
+            raise ValueError("Choose a supported social ratio or select an international size preset.")
         options["aspect_ratio"] = ratio
     for field in ("width", "height"):
         value = _optional_int(source.get(field), field)
@@ -71,12 +74,12 @@ def parse_image_options(source: Any) -> dict[str, Any]:
             raise ValueError("Image seed must be between 0 and 4,294,967,295.")
         options["seed"] = seed
     output_format = str(source.get("output_format") or "png").strip().lower()
-    if output_format not in {"png", "jpg", "jpeg", "pdf"}:
-        raise ValueError("Image output format must be PNG, JPG or PDF.")
+    if output_format not in {"png", "jpg", "jpeg", "pdf", "svg"}:
+        raise ValueError("Image output format must be PNG, JPG, PDF or SVG.")
     options["output_format"] = "jpg" if output_format == "jpeg" else output_format
     template = str(source.get("template") or "").strip().lower().replace("-", "_").replace(" ", "_")
     if template:
-        allowed = {"poster", "flyer", "instagram_post", "story", "whatsapp_status", "business_card", "certificate", "logo_sheet"}
+        allowed = {"poster", "flyer", "banner", "instagram_post", "story", "whatsapp_status", "business_card", "certificate", "logo_sheet"}
         if template not in allowed:
             raise ValueError("Unsupported design template.")
         options["template"] = template
@@ -92,6 +95,39 @@ def parse_image_options(source: Any) -> dict[str, Any]:
                 raise ValueError(f"Design {field} must be a string of {limit} characters or fewer.")
             options[field] = value
     options["use_ai_background"] = source.get("use_ai_background") is True
+    preset = source.get("format_preset") or source.get("preset")
+    if preset is not None:
+        preset_meta = resolve_design_preset(preset, dpi=source.get("dpi") or 150)
+        options["format_preset"] = preset_meta["preset"]
+        options["preset_metadata"] = preset_meta
+        options["width"], options["height"] = preset_meta["width"], preset_meta["height"]
+        options["dpi"] = preset_meta.get("dpi") or int(source.get("dpi") or 150)
+        if preset_meta.get("trim_width_mm") is None:
+            options["bleed_mm"] = 0.0
+            options["crop_marks"] = False
+    else:
+        try:
+            options["dpi"] = max(72, min(300, int(source.get("dpi") or 150)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Print/export DPI must be an integer from 72 to 300.") from exc
+    try:
+        bleed = float(source.get("bleed_mm") or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Print bleed must be a number from 0 to 10 mm.") from exc
+    if not 0 <= bleed <= 10:
+        raise ValueError("Print bleed must be from 0 to 10 mm.")
+    options["bleed_mm"] = bleed
+    options["crop_marks"] = source.get("crop_marks") is True
+    language = str(source.get("language") or "en").strip().lower()
+    if not re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,8})?", language):
+        raise ValueError("Choose a valid language code such as en, sw, fr or ar.")
+    direction = str(source.get("text_direction") or ("rtl" if language.split("-")[0] == "ar" else "ltr")).strip().lower()
+    if direction not in {"ltr", "rtl"}:
+        raise ValueError("Text direction must be ltr or rtl.")
+    options["language"] = language[:24]
+    options["text_direction"] = direction
+    if options.get("width") and options.get("height") and int(options["width"]) * int(options["height"]) > MAX_PIXELS:
+        raise ValueError("The selected canvas exceeds the safe image rendering pixel limit.")
     return options
 
 
@@ -101,6 +137,21 @@ def _save_svg(svg: str) -> tuple[str, str]:
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(svg)
     return filename, path
+
+
+def _save_svg_raster(image: Image.Image) -> tuple[str, str]:
+    """Wrap a bitmap in SVG for layout compatibility; this is not a vector-path export."""
+    stream = io.BytesIO()
+    image.save(stream, format="PNG", optimize=True)
+    payload = base64.b64encode(stream.getvalue()).decode("ascii")
+    width, height = image.size
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+        f'width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
+        f'<image width="{width}" height="{height}" xlink:href="data:image/png;base64,{payload}"/>'
+        '</svg>'
+    )
+    return _save_svg(svg)
 
 
 def _save_image(image: Image.Image, extension: str) -> tuple[str, str]:
@@ -113,14 +164,24 @@ def _save_image(image: Image.Image, extension: str) -> tuple[str, str]:
     return filename, path
 
 
-def _save_pdf(image: Image.Image) -> tuple[str, str]:
+def _save_pdf(
+    image: Image.Image,
+    *,
+    dpi: int = 150,
+    exact_physical_size: bool = False,
+) -> tuple[str, str]:
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
 
     filename = f"revelaai_{uuid.uuid4().hex}.pdf"
     path = os.path.join(IMAGE_DIR, filename)
-    page_width = 595.28
-    page_height = page_width * image.height / max(1, image.width)
+    if exact_physical_size:
+        effective_dpi = max(72, min(int(dpi or 150), 300))
+        page_width = image.width * 72 / effective_dpi
+        page_height = image.height * 72 / effective_dpi
+    else:
+        page_width = 595.28
+        page_height = page_width * image.height / max(1, image.width)
     pdf = canvas.Canvas(path, pagesize=(page_width, page_height), pageCompression=1)
     pdf.drawImage(ImageReader(image.convert("RGB")), 0, 0, width=page_width, height=page_height, preserveAspectRatio=True, mask="auto")
     pdf.showPage()
@@ -151,8 +212,11 @@ def generate_image_asset(
     if ratio not in {"1:1", "4:5", "9:16", "16:9", "a4"}:
         ratio = "4:5" if plan.get("kind") in {"poster", "social", "banner"} else "1:1"
     ratio_sizes = {"1:1": (1080, 1080), "4:5": (1080, 1350), "9:16": (1080, 1920), "16:9": (1920, 1080), "a4": (1240, 1754)}
-    width = options.get("width") or ratio_sizes[ratio][0]
-    height = options.get("height") or ratio_sizes[ratio][1]
+    preset_meta = options.get("preset_metadata") if isinstance(options.get("preset_metadata"), dict) else None
+    width = int(options.get("width") or ratio_sizes[ratio][0])
+    height = int(options.get("height") or ratio_sizes[ratio][1])
+    if width > MAX_SIDE_PX or height > MAX_SIDE_PX or width * height > MAX_PIXELS:
+        raise ValueError("The requested image canvas exceeds safe rendering limits.")
     seed = options.get("seed")
     is_design = bool(DESIGN_REQUEST_RE.search(planning_request))
     is_diagram = plan.get("kind") == "diagram" and not is_design
@@ -160,6 +224,7 @@ def generate_image_asset(
     brief = None
     image: Image.Image | None = None
     svg_name = None
+    print_meta = None
 
     logger.info("IMAGE ROUTED | request_id=%s | path=%s | kind=%s | ratio=%s", request_id,
                 "design" if is_design else "illustration", plan.get("kind"), ratio)
@@ -185,12 +250,22 @@ def generate_image_asset(
             except Exception as exc:
                 logger.warning("Design background unavailable; using local template background | error=%s", type(exc).__name__)
         image = render_design(brief, background=background) if background is not None else render_design(brief)
+        print_meta = None
+        if preset_meta and preset_meta.get("trim_width_mm") is not None and (options.get("bleed_mm") or options.get("crop_marks")):
+            image, print_meta = make_print_canvas(
+                image,
+                bleed_mm=options.get("bleed_mm", 0),
+                crop_marks=options.get("crop_marks", False),
+                dpi=options.get("dpi") or 150,
+            )
         filenames = {}
         for extension in ("png", "jpg"):
             filename, _ = _save_image(image, extension)
             filenames[extension] = filename
-        pdf_name, _ = _save_pdf(image)
+        pdf_name, _ = _save_pdf(image, dpi=options.get("dpi") or 150, exact_physical_size=bool(preset_meta))
         filenames["pdf"] = pdf_name
+        svg_name, _ = _save_svg_raster(image)
+        filenames["svg"] = svg_name
         asset_type = "png"
         width, height = image.size
         downloads = _asset_urls(str(request_base_url or os.getenv("REVELAAI_PUBLIC_BASE_URL", "http://localhost")), filenames)
@@ -207,18 +282,28 @@ def generate_image_asset(
         )
         if image is None:
             raise RuntimeError("The configured illustration provider returned no image.")
+        print_meta = None
+        if preset_meta and (options.get("bleed_mm") or options.get("crop_marks")):
+            image, print_meta = make_print_canvas(
+                image,
+                bleed_mm=options.get("bleed_mm", 0),
+                crop_marks=options.get("crop_marks", False),
+                dpi=options.get("dpi") or 150,
+            )
         filenames = {}
         for extension in ("png", "jpg"):
             filename, _ = _save_image(image, extension)
             filenames[extension] = filename
-        pdf_name, _ = _save_pdf(image)
+        pdf_name, _ = _save_pdf(image, dpi=options.get("dpi") or 150, exact_physical_size=bool(preset_meta))
         filenames["pdf"] = pdf_name
+        svg_name, _ = _save_svg_raster(image)
+        filenames["svg"] = svg_name
         asset_type = "png"
         width, height = image.size
         downloads = _asset_urls(str(request_base_url or os.getenv("REVELAAI_PUBLIC_BASE_URL", "http://localhost")), filenames)
 
     base_url = str(request_base_url or os.getenv("REVELAAI_PUBLIC_BASE_URL", "http://localhost")).rstrip("/")
-    image_url = f"{base_url}/ai/images/{svg_name or filenames.get('png') or filenames.get('svg')}"
+    image_url = f"{base_url}/ai/images/{filenames.get('png') or svg_name or filenames.get('svg')}"
     if not downloads and filenames:
         downloads = _asset_urls(base_url, filenames)
     return {
@@ -231,5 +316,16 @@ def generate_image_asset(
         "aspect_ratio": ratio,
         "width": width,
         "height": height,
+        "format_metadata": {
+            "language": options.get("language", "en"),
+            "text_direction": options.get("text_direction", "ltr"),
+            **(preset_meta or {}),
+            **(print_meta or {}),
+            "dpi": options.get("dpi") or (preset_meta or {}).get("dpi"),
+            "bleed_mm": options.get("bleed_mm", 0),
+            "crop_marks": options.get("crop_marks", False),
+            "svg_export": "embedded_raster" if svg_name and not is_diagram else "native_vector",
+            "svg_export_note": "SVG contains embedded raster artwork; existing diagrams remain native SVG." if svg_name and not is_diagram else None,
+        },
         "seed": seed,
     }
