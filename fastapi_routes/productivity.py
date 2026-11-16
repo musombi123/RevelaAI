@@ -357,14 +357,24 @@ def generate_workspace_artifact(body: GenerateInput, request: Request):
 
 
 @router.get("/files/{file_id}")
-def download_productivity_file(file_id: str, expires: int, sig: str):
+def download_productivity_file(
+    file_id: str,
+    expires: int,
+    sig: str,
+    inline: bool = False,
+):
     try:
         path,meta=read_signed_file(file_id,expires,sig)
     except PermissionError as exc:
         raise HTTPException(status_code=403,detail=str(exc)) from exc
     except (FileNotFoundError,ValueError) as exc:
         raise HTTPException(status_code=404,detail="File not found or expired.") from exc
-    return FileResponse(path,filename=meta["filename"],media_type=meta["mime_type"])
+    return FileResponse(
+        path,
+        filename=meta["filename"],
+        media_type=meta["mime_type"],
+        content_disposition_type="inline" if inline else "attachment",
+    )
 
 
 @router.post("/sandbox")

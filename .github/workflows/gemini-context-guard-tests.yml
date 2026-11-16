@@ -1,0 +1,51 @@
+name: Gemini Context Guard Tests
+
+on:
+  push:
+    paths:
+      - "ai/ai_client.py"
+      - "ai/context_resilience.py"
+      - "ai/context_guardian.py"
+      - "fastapi_routes/chat.py"
+      - "tests/test_context_resilience.py"
+      - "tests/test_context_guardian.py"
+      - "tests/test_chat_context_guardian.py"
+      - "tests/test_gemini_context_guard.py"
+      - ".github/workflows/gemini-context-guard-tests.yml"
+  pull_request:
+    paths:
+      - "fastapi_routes/chat.py"
+      - "ai/ai_client.py"
+      - "ai/context_resilience.py"
+      - "ai/context_guardian.py"
+      - "tests/test_context_resilience.py"
+      - "tests/test_context_guardian.py"
+      - "tests/test_chat_context_guardian.py"
+      - "tests/test_gemini_context_guard.py"
+      - ".github/workflows/gemini-context-guard-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  context-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+      - name: Install backend dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Compile Context Guard modules
+        run: python -m py_compile ai/ai_client.py ai/context_resilience.py ai/context_guardian.py fastapi_routes/chat.py tests/test_context_resilience.py tests/test_context_guardian.py tests/test_chat_context_guardian.py tests/test_gemini_context_guard.py
+      - name: Run Context Guard regression tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: pytest -q tests/test_context_resilience.py tests/test_context_guardian.py tests/test_chat_context_guardian.py tests/test_gemini_context_guard.py

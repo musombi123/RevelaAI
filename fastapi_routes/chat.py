@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from typing import Any, Mapping
 
@@ -15,6 +16,7 @@ from ai.usect_zero_tools import select_tool_for_message
 from ai.core_mesh import core_mesh_operator_allowed
 from ai.gemini_tool_gateway import requires_automation_entitlement
 from ai.global_brain_adapter import build_global_context
+from ai.context_guardian import WorkloadKind, WorkloadRequest, prepare_workload
 from ai.hub_prompts import HUB_LABELS, get_identity_answer
 from revelai.core.agi_manifest import get_self_description_answer
 from services.ai_service import process_message
@@ -26,6 +28,18 @@ from services.user_preferences import build_user_preferences_context, is_user_me
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
 logger = logging.getLogger("revelaai.chat")
+
+
+def _max_chat_message_chars() -> int:
+    """Bound HTTP input size while allowing the Context Guard's supported chunks."""
+    try:
+        configured = int(os.getenv("REVELAAI_MAX_CHAT_MESSAGE_CHARS", "250000"))
+    except (TypeError, ValueError):
+        configured = 250000
+    return min(max(configured, 8000), 500000)
+
+
+MAX_CHAT_MESSAGE_CHARS = _max_chat_message_chars()
 
 
 def _load_personalization_context(user_oid) -> dict | None:
@@ -119,9 +133,16 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
         return JSONResponse(
             {"status": "error", "message": "message is required"}, status_code=400
         )
-    if len(message) > 8000:
+    if len(message) > MAX_CHAT_MESSAGE_CHARS:
         return JSONResponse(
-            {"status": "error", "message": "message must be 8,000 characters or fewer"},
+            {
+                "status": "error",
+                "code": "chat_input_too_large",
+                "message": (
+                    f"Message exceeds the configured {MAX_CHAT_MESSAGE_CHARS:,}-character "
+                    "chat limit. Divide the source into smaller documents and retry."
+                ),
+            },
             status_code=413,
         )
 
@@ -168,6 +189,39 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
     if preferences_context:
         context = context[-11:] + [preferences_context]
 
+    # Shared Context Guardian preparation for normal conversation workloads.
+    # Keep the actual user message separate from context history: process_message
+    # owns provider routing and Gemini's adaptive map/reduce fallback.
+    try:
+        guardian_plan = prepare_workload(WorkloadRequest(
+            task=message,
+            kind=WorkloadKind.CONVERSATION,
+            messages=context,
+            token_budget=int(os.getenv("REVELAAI_CHAT_CONTEXT_TOKEN_BUDGET", "24000")),
+            max_chunk_chars=int(os.getenv("REVELAAI_CONTEXT_CHUNK_CHARS", "24000")),
+            max_chunks=int(os.getenv("REVELAAI_CONTEXT_MAX_CHUNKS", "32")),
+            max_history_messages=10,
+        ))
+        prepared_context = list(guardian_plan.context_messages)
+        guardian_telemetry = {
+            "service": "context_guardian",
+            "kind": guardian_plan.kind,
+            "strategy": guardian_plan.strategy,
+            "estimated_tokens": guardian_plan.estimated_tokens,
+            "source_count": guardian_plan.original_source_count,
+            "unit_count": guardian_plan.total_chunks,
+            "warnings": list(guardian_plan.warnings),
+            "history_messages_kept": len(prepared_context),
+        }
+    except (TypeError, ValueError) as exc:
+        logger.warning("Context Guardian rejected chat context | error_type=%s", type(exc).__name__)
+        return JSONResponse({
+            "status": "error",
+            "code": "context_preparation_failed",
+            "message": "The conversation context could not be safely prepared. Reduce the supplied context and retry.",
+        }, status_code=413)
+
+    result: dict[str, Any] = {}
     try:
         identity_reply = get_identity_answer(message, interaction.get("hub", "auto"))
         self_description_reply = get_self_description_answer(message)
@@ -179,7 +233,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
             "provider": "revelaai-hub-identity" if identity_reply else "revelaai-manifest",
             "model": "hub-identity-policy" if identity_reply else "agi-manifest-policy",
         } if direct_reply else process_message(
-            message=message, context=context[-12:], intent=intent,
+            message=message, context=prepared_context, intent=intent,
             session_id=session_id, user_id=user_id,
             allow_genesis_tools=allow_genesis_tools,
             allow_automation_tools=allow_automation_tools,
@@ -227,21 +281,42 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                     "capabilities": interaction["capabilities"],
                     "operator_tool": result.get("operator_tool"),
                     "tool_execution": result.get("tool_execution"),
+                    "context_processing": result.get("context_processing") or guardian_telemetry,
                 },
             })
-        logger.warning("Provider pipeline returned no usable answer; switching to local fallback")
+        logger.warning("Provider pipeline returned no usable answer")
     except Exception:
-        logger.exception("Coordinated AI provider pipeline failed; using local fallback")
+        logger.exception("Coordinated AI provider pipeline failed")
 
     _record_brain_outcome(str(interaction.get("hub") or "general"), False, started_at)
-    logger.error("MODEL RESPONSE UNAVAILABLE | hub_used=%s | session=%s", interaction.get("hub"), session_id)
+    failure_code = str(result.get("error_code") or "MODEL_UNAVAILABLE")
+    failure_message = str(
+        result.get("response")
+        or "RevelaAI's configured text model did not return a usable answer. Please try again shortly."
+    )[:1600]
+    provider_status = result.get("provider_status_code")
+    failure_status = (
+        413
+        if failure_code in {"gemini_input_too_large", "gemini_context_chunk_limit", "chat_input_too_large"}
+        else 429
+        if provider_status == 429
+        else 502
+        if failure_code in {"gemini_output_incomplete", "gemini_output_truncated_empty"}
+        else 503
+    )
+    logger.error(
+        "MODEL RESPONSE UNAVAILABLE | hub_used=%s | session=%s | code=%s | status=%s",
+        interaction.get("hub"), session_id, failure_code, failure_status,
+    )
     return JSONResponse({
         "status": "error",
-        "code": "MODEL_UNAVAILABLE",
-        "message": "RevelaAI's configured text model did not return a usable answer. Please try again shortly.",
+        "code": failure_code,
+        "message": failure_message,
+        "provider_status_code": result.get("provider_status_code"),
+        "context_processing": result.get("context_processing") or guardian_telemetry,
         "hub_requested": interaction.get("hubRequested", "auto"),
         "hub_used": interaction.get("hub", "general"),
-    }, status_code=503)
+    }, status_code=failure_status)
 
 
 async def _request_payload(request: Request) -> dict[str, Any]:
