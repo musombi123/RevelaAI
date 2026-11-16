@@ -51,3 +51,17 @@ def test_upgrade_proposals_are_non_executable_and_validated(monkeypatch):
     assert "operator-1" not in result
     with pytest.raises(ValueError):
         rtb.create_upgrade_proposal("", "description", "operator-1")
+
+def test_autonomy_level_is_clamped_to_supported_range(monkeypatch):
+    monkeypatch.setenv("REVELAAI_RTB_AUTONOMY_LEVEL", "999")
+    assert rtb.autonomy_policy()["current_level"] == 5
+    monkeypatch.setenv("REVELAAI_RTB_AUTONOMY_LEVEL", "-3")
+    assert rtb.autonomy_policy()["current_level"] == 0
+
+
+def test_scheduler_interval_is_bounded(monkeypatch):
+    from revelai.core.rtb_scheduler import _interval_seconds
+    monkeypatch.setenv("REVELAAI_RTB_INTERVAL_SECONDS", "1")
+    assert _interval_seconds() == 60
+    monkeypatch.setenv("REVELAAI_RTB_INTERVAL_SECONDS", "99999")
+    assert _interval_seconds() == 3600

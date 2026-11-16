@@ -28,6 +28,11 @@ def _utc_now() -> str:
 
 def autonomy_policy() -> dict[str, Any]:
     """Return the enforced action boundary; sensitive changes always need approval."""
+    try:
+        configured_level = int(os.getenv("REVELAAI_RTB_AUTONOMY_LEVEL", "1"))
+    except (TypeError, ValueError):
+        configured_level = 1
+    current_level = max(0, min(configured_level, 5))
     return {
         "policy_version": _POLICY_VERSION,
         "levels": {
@@ -38,9 +43,7 @@ def autonomy_policy() -> dict[str, Any]:
             "4": "build_and_test_in_isolated_workspace",
             "5": "deploy_only_after_explicit_release_approval",
         },
-        "current_level": int(os.getenv("REVELAAI_RTB_AUTONOMY_LEVEL", "1"))
-        if os.getenv("REVELAAI_RTB_AUTONOMY_LEVEL", "1").isdigit()
-        else 1,
+        "current_level": current_level,
         "automatic_execution_enabled": False,
         "automatic_deployment_enabled": False,
         "automatic_source_mutation_enabled": False,
