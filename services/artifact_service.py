@@ -485,7 +485,7 @@ def register_artifact_version(
         "canva_status": "not_connected",
         "canva_error": None,
         "updated_at": now,
-        "download_expires_at": int(time.time()) + 86400,
+        "download_expires_at": renewed_expiry,
     })
     _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
     try:
@@ -583,6 +583,11 @@ def move_artifact_history(owner_id: str, artifact_id: str, direction: str) -> di
     if next_index < 0 or next_index >= len(history):
         raise ValueError("There is no version to " + direction + ".")
     snapshot = history[next_index]
+    renewed_expiry = int(time.time()) + 86400
+    for file_id in (snapshot.get("format_files") or {}).values():
+        meta_path, metadata = _file_metadata(owner_id, str(file_id))
+        metadata["expires_at"] = renewed_expiry
+        _atomic_json(meta_path, metadata)
     manifest.update({
         "history_index": next_index,
         "version": int(snapshot.get("version") or next_index + 1),
