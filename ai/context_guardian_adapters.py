@@ -15,6 +15,7 @@ from ai.context_guardian import (
 
 def prepare_document_workload(
     task: str, *, filename: str, content: str = "", document_type: str = "document",
+    source_id: str | None = None,
     page_ranges: Sequence[Mapping[str, Any]] = (), token_budget: int = 24000,
     max_chunk_chars: int = 18000, max_chunks: int = 64,
 ) -> WorkloadPlan:
@@ -32,7 +33,7 @@ def prepare_document_workload(
                 raise ValueError("Each document page range must be a mapping.")
             text = str(item.get("content") or "")
             sources.append(SourceUnit(
-                source_id=str(item.get("source_id") or f"{filename}:page:{index}"),
+                source_id=str(item.get("source_id") or f"{source_id or filename}:page:{index}"),
                 kind="document_page",
                 content=text,
                 metadata={"filename": filename, "document_type": document_type,
@@ -41,7 +42,7 @@ def prepare_document_workload(
             ))
     else:
         sources.append(SourceUnit(
-            source_id=f"document:{filename}", kind="document",
+            source_id=str(source_id or f"document:{filename}"), kind="document",
             content=str(content or ""),
             metadata={"filename": filename, "document_type": document_type},
         ))
