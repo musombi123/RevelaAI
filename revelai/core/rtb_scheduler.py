@@ -6,6 +6,7 @@ import logging
 import os
 
 from revelai.core.rtb import record_cycle, run_diagnostics
+from revelai.core.rtb_services import ecosystem_health_snapshot
 
 logger = logging.getLogger("revelaai.rtb.scheduler")
 
@@ -26,6 +27,20 @@ async def rtb_monitor_loop() -> None:
         }:
             try:
                 cycle = await asyncio.to_thread(run_diagnostics)
+                ecosystem = await asyncio.to_thread(ecosystem_health_snapshot)
+                cycle["ecosystem_services"] = ecosystem
+                cycle["external_network_calls"] = any(
+                    item.get("id") == "revelacode_backend"
+                    and item.get("status") not in {"not_configured", "blocked"}
+                    for item in ecosystem.get("services", [])
+                )
+                if ecosystem.get("status") == "degraded":
+                    cycle["status"] = "warning"
+                    cycle["findings"].append({
+                        "check_id": "ecosystem_services",
+                        "severity": "warning",
+                        "summary": "The configured RevelaCode Backend health check did not pass.",
+                    })
                 await asyncio.to_thread(record_cycle, cycle, "system:rtb-scheduler")
                 logger.info(
                     "RTB scheduled cycle completed | status=%s | findings=%s",
