@@ -109,6 +109,7 @@ import requests
 from dotenv import load_dotenv
 
 from ai.context_resilience import (
+    adaptive_chunk_size,
     compact_messages,
     is_input_token_limit_error,
     split_task_and_source,
@@ -1774,12 +1775,11 @@ def _process_gemini_long_input(
     # When Gemini rejects the combined request, a source may need chunking even
     # when it is below the normal character threshold. Aim for at least two
     # pieces while respecting the configured upper bound.
-    adaptive_chunk_chars = GEMINI_LONG_INPUT_CHUNK_CHARS
-    if force_chunking and len(source_text) > 1:
-        adaptive_chunk_chars = min(
-            GEMINI_LONG_INPUT_CHUNK_CHARS,
-            max(256, (len(source_text) + 1) // 2),
-        )
+    adaptive_chunk_chars = adaptive_chunk_size(
+        len(source_text),
+        GEMINI_LONG_INPUT_CHUNK_CHARS,
+        force=force_chunking,
+    )
     try:
         chunks = split_text_preserving_boundaries(
             source_text,
