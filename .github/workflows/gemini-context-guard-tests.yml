@@ -10,7 +10,6 @@ on:
       - "tests/test_context_resilience.py"
       - "tests/test_context_guardian.py"
       - "tests/test_chat_context_guardian.py"
-      - "tests/test_chat_context_guardian.py"
       - "tests/test_gemini_context_guard.py"
       - ".github/workflows/gemini-context-guard-tests.yml"
   pull_request:
@@ -21,6 +20,7 @@ on:
       - "ai/context_guardian.py"
       - "tests/test_context_resilience.py"
       - "tests/test_context_guardian.py"
+      - "tests/test_chat_context_guardian.py"
       - "tests/test_gemini_context_guard.py"
       - ".github/workflows/gemini-context-guard-tests.yml"
   workflow_dispatch:
