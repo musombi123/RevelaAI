@@ -126,6 +126,26 @@ async def rtb_ecosystem_service_health(request: Request):
     return {"status": "ok", "services": snapshot}
 
 
+@router.get("/services")
+async def rtb_service_health(request: Request):
+    """Operator-triggered health scan of connected ZERO / ONE / TWO cores."""
+    user_id, error = await _identity(request, operator=True)
+    if error:
+        return error
+    if os.getenv("REVELAAI_RTB_ENABLED", "true").strip().lower() not in {
+        "1", "true", "yes", "on"
+    }:
+        return JSONResponse({"status": "disabled", "code": "rtb_disabled"}, status_code=503)
+    try:
+        snapshot = await run_in_threadpool(service_health_snapshot)
+    except Exception:
+        return JSONResponse({
+            "status": "error",
+            "code": "rtb_service_scan_unavailable",
+            "message": "Connected-core health could not be assembled. Check Core Mesh configuration and retry.",
+        }, status_code=503)
+    return {"status": "ok", "services": snapshot}
+
 @router.post("/diagnostics/run")
 async def rtb_run_diagnostics(request: Request):
     user_id, error = await _identity(request, operator=True)
