@@ -102,6 +102,9 @@ def parse_image_options(source: Any) -> dict[str, Any]:
         options["preset_metadata"] = preset_meta
         options["width"], options["height"] = preset_meta["width"], preset_meta["height"]
         options["dpi"] = preset_meta.get("dpi") or int(source.get("dpi") or 150)
+        if preset_meta.get("trim_width_mm") is None:
+            options["bleed_mm"] = 0.0
+            options["crop_marks"] = False
     else:
         try:
             options["dpi"] = max(72, min(300, int(source.get("dpi") or 150)))
@@ -248,7 +251,7 @@ def generate_image_asset(
                 logger.warning("Design background unavailable; using local template background | error=%s", type(exc).__name__)
         image = render_design(brief, background=background) if background is not None else render_design(brief)
         print_meta = None
-        if preset_meta and (options.get("bleed_mm") or options.get("crop_marks")):
+        if preset_meta and preset_meta.get("trim_width_mm") is not None and (options.get("bleed_mm") or options.get("crop_marks")):
             image, print_meta = make_print_canvas(
                 image,
                 bleed_mm=options.get("bleed_mm", 0),
