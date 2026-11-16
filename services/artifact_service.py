@@ -485,7 +485,7 @@ def register_artifact_version(
         "canva_status": "not_connected",
         "canva_error": None,
         "updated_at": now,
-        "download_expires_at": renewed_expiry,
+        "download_expires_at": int(time.time()) + 86400,
     })
     _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
     try:
