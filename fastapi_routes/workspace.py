@@ -170,7 +170,13 @@ def _guardian_model_text(
     )
     generated, provider = _model_text(synthesis_prompt, system_prompt=system_prompt)
     provider["context_processing"] = {
-        **telemetry, "completed_units": len(partials),\n        "completed_unit_ids": [\n            {"source_id": item.get("source_id"), "index": item.get("index")}\n            for item in partials\n        ],\n        "synthesis_completed": True,
+        **telemetry,
+        "completed_units": len(partials),
+        "completed_unit_ids": [
+            {"source_id": item.get("source_id"), "index": item.get("index")}
+            for item in partials
+        ],
+        "synthesis_completed": True,
     }
     provider["segment_provider_count"] = len(provider_details)
     provider["fallback_used"] = bool(provider.get("fallback_used")) or any(
