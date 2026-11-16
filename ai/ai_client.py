@@ -4877,9 +4877,24 @@ def ask_hf(
             (
                 item for item in provider_errors
                 if item.get("provider") == "gemini"
+                and (
+                    str(item.get("error_code") or "").startswith("gemini_chunk_")
+                    or str(item.get("error_code") or "") in {
+                        "gemini_context_chunk_limit",
+                        "gemini_input_too_large",
+                        "gemini_output_incomplete",
+                        "gemini_output_truncated_empty",
+                        "gemini_timeout",
+                        "gemini_connection_error",
+                    }
+                    or item.get("status_code") in {429, 500, 502, 503, 504}
+                )
             ),
             None,
         )
+        # Preserve the established last-provider diagnostic for ordinary
+        # configuration/credential failures; Context Guard diagnostics take
+        # precedence only for actual context failures or transient outages.
         preferred = gemini_failure or last
         failure_code = str(preferred.get("error_code") or "text_generation_failed")
         failure_status = preferred.get("status_code")
