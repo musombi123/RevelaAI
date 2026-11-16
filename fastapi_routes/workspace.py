@@ -135,7 +135,27 @@ def _guardian_model_text(
             "Return a concise intermediate result; do not claim the full task is complete.\n\n"
             f"<source_segment>\n{unit.get('content', '')}\n</source_segment>"
         )
-        partial, provider = _model_text(segment_prompt, system_prompt=system_prompt)
+        try:
+            partial, provider = _model_text(segment_prompt, system_prompt=system_prompt)
+        except HTTPException as exc:
+            failed_unit = {
+                "source_id": unit.get("source_id"), "index": unit.get("index"),
+                "metadata": unit.get("metadata") or {},
+            }
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={
+                    "code": "context_unit_failed",
+                    "message": "A required source segment could not be processed. Final synthesis was not attempted; retry after the provider is available.",
+                    "completed_units": [
+                        {"source_id": item.get("source_id"), "index": item.get("index")}
+                        for item in partials
+                    ],
+                    "failed_unit": failed_unit,
+                    "required_units": plan.total_chunks,
+                    "context_processing": telemetry,
+                },
+            ) from exc
         partials.append({
             "source_id": unit.get("source_id"), "index": unit.get("index"),
             "total": unit.get("total"), "metadata": unit.get("metadata") or {},
@@ -150,7 +170,7 @@ def _guardian_model_text(
     )
     generated, provider = _model_text(synthesis_prompt, system_prompt=system_prompt)
     provider["context_processing"] = {
-        **telemetry, "completed_units": len(partials), "synthesis_completed": True,
+        **telemetry, "completed_units": len(partials),\n        "completed_unit_ids": [\n            {"source_id": item.get("source_id"), "index": item.get("index")}\n            for item in partials\n        ],\n        "synthesis_completed": True,
     }
     provider["segment_provider_count"] = len(provider_details)
     provider["fallback_used"] = bool(provider.get("fallback_used")) or any(
