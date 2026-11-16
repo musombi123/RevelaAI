@@ -22,6 +22,7 @@ from services.productivity_service import (
     read_signed_file,
 )
 from research_global.engine import list_regions, search_global
+from ai.context_guardian_adapters import prepare_research_workload
 from services.runtime_config import get_active_text_provider, get_active_text_model
 from core_meter.meter import record_usage
 from revela_platform.database import SessionLocal, UsageEvent, ProductivityToolControl
@@ -308,6 +309,28 @@ def global_research(body: ResearchInput, request: Request):
         if trusted:
             sources.sort(key=lambda source: 0 if any(source_domain(source)==domain or source_domain(source).endswith("."+domain) for domain in trusted) else 1)
         result["sources"]=sources
+        research_plan=prepare_research_workload(
+            body.query,
+            [{"source_id":str(source.get("url") or source.get("title") or f"source:{index}"),
+              "url":source.get("url"),"title":source.get("title"),
+              "publisher":source.get("publisher") or source.get("source"),
+              "published_at":source.get("published_at") or source.get("date"),
+              "citation_id":source.get("citation_id"),
+              "content":source.get("content") or source.get("snippet") or ""}
+             for index,source in enumerate(sources, start=1)],
+            max_chunk_chars=12000,max_chunks=96,
+        ) if sources else None
+        result["context_processing"] = ({
+            "service":"context_guardian","kind":research_plan.kind,
+            "strategy":research_plan.strategy,"source_count":research_plan.original_source_count,
+            "unit_count":research_plan.total_chunks,"estimated_tokens":research_plan.estimated_tokens,
+            "warnings":list(research_plan.warnings),
+            "citation_identity_preserved":True,
+        } if research_plan else {
+            "service":"context_guardian","kind":"research","strategy":"evidence_synthesis",
+            "source_count":0,"unit_count":0,"warnings":["No evidence matched the research query."],
+            "citation_identity_preserved":True,
+        })
         result["research_preferences"]={"citation_style":body.citation_style,"freshness":body.freshness,"preferred_regions":body.preferred_regions,"preferred_languages":body.preferred_languages,"trusted_sources":sorted(trusted)}
         # Screen untrusted retrieved title/snippet/URL content before any
         # downstream chat model can receive it through the workspace.
