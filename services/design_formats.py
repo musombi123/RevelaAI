@@ -188,14 +188,15 @@ def make_print_canvas(image, *, bleed_mm: float = 0, crop_marks: bool = False, d
         gap = max(2, int(round(1.5 * dpi_value / 25.4)))
         color = (20, 20, 20, 255) if mode == "RGBA" else (20, 20, 20)
         # Each mark stops before the bleed boundary; it never crosses the final trim.
-        for x, y, sx, sy in (
+        corners = (
             (trim_left + bleed_px, trim_top + bleed_px, -1, -1),
             (trim_right - bleed_px, trim_top + bleed_px, 1, -1),
             (trim_left + bleed_px, trim_bottom - bleed_px, -1, 1),
             (trim_right - bleed_px, trim_bottom - bleed_px, 1, 1),
-        ):
-            draw.line((x + sx * gap, y - sy * mark_px, x + sx * (gap + length), y - sy * mark_px), fill=color, width=max(1, dpi_value // 100))
-            draw.line((x - sx * mark_px, y + sy * gap, x - sx * mark_px, y + sy * (gap + length)), fill=color, width=max(1, dpi_value // 100))
+        )
+        for x, y, sx, sy in corners:
+            draw.line((x + sx * (gap + length), y, x + sx * gap, y), fill=color, width=max(1, dpi_value // 100))
+            draw.line((x, y + sy * (gap + length), x, y + sy * gap), fill=color, width=max(1, dpi_value // 100))
     return result, {
         "bleed_mm": bleed,
         "bleed_px": bleed_px,
