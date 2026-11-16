@@ -47,7 +47,7 @@ def _optional_int(value: Any, label: str) -> int | None:
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Image {label} must be an integer.") from exc
     if parsed < 1 or parsed > MAX_SIDE_PX:
-        raise ValueError(f"Image {label} must be between 1 and 2600 pixels.")
+        raise ValueError(f"Image {label} must be between 1 and {MAX_SIDE_PX} pixels.")
     return parsed
 
 
