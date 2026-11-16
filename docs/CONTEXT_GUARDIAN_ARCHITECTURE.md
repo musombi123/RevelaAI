@@ -54,7 +54,7 @@ The planner is intentionally side-effect free:
 - Stage 2 — chat adapter: complete for conversation history preparation; original user input and provider routing remain unchanged.
 - Stage 3 — document/workspace adapters: integrated for uploaded document extraction, generated document formats, code-generation prompts and sandbox preflight.
 - Stage 4 — research and tool adapters: integrated for evidence provenance and pre-dispatch argument preparation.
-- Stage 5 — operations: remaining. Correlation IDs, durable per-unit progress, cancellation, bounded retry budgets, and admin policy controls are not yet implemented.
+- Stage 5 — operations: partially implemented. Workspace map/reduce now reports completed unit IDs, failed unit identity and required-unit count, and blocks final synthesis on the first required-unit failure. Durable progress, correlation IDs, cancellation, bounded retry budgets and admin policy controls remain outstanding.
 
 ## Operational invariants
 
