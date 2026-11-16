@@ -37,13 +37,24 @@ The planner is intentionally side-effect free:
 7. Document creation remains in services/productivity_service.py; Context Guardian prepares and validates source context, not the final binary artifact.
 8. Research retrieval remains in the existing research services; the planner preserves provenance and supports evidence synthesis, not fabricated citations.
 
+## Implemented integration status
+
+| Entry point | Current integration |
+|---|---|
+| Normal chat | Context Guardian compacts bounded conversation history before existing provider orchestration. The original user turn remains intact and is handled by the existing provider resilience layer. |
+| Uploaded documents | PDF, DOCX, XLSX, PPTX and text extraction now create document plans with file identity and chunk counts. Extracted text is no longer silently cut at the old 90k model threshold; uploads above the explicit source cap are rejected. |
+| Workspace documents | Markdown, Word/PDF, official documents, multiple-document PDF, PowerPoint and generated spreadsheet prompts use bounded map/reduce when the request requires multiple source units. |
+| Programming | Workspace code-generation prompts use code-window planning. The Python sandbox prepares code and attached-file context before forwarding the unchanged payload to the existing isolated sandbox. |
+| Research | Global research and RSS results carry evidence plans retaining URLs, titles, publishers, dates and citation identifiers. Retrieval remains in the existing research providers. |
+| Tool execution | The existing Gemini tool gateway prepares bounded argument context before dispatch; its original authorization, entitlement, approval and audit path remains authoritative. |
+
 ## Rollout sequence
 
-- Stage 1 — shared contract (this change): provider-neutral workload model, strategies, lossless source units, fail-closed tool execution policy and regression tests.
-- Stage 2 — chat adapter: route normal chat history and long user input through the shared plan while preserving current chat response and memory contracts.
-- Stage 3 — document/workspace adapters: use the same plan for uploads, document generation, code tasks and dataset analysis; preserve file/source metadata end-to-end.
-- Stage 4 — research and tool adapters: preserve evidence provenance and pass prepared arguments to the existing authorized gateway.
-- Stage 5 — operations: expose per-workload telemetry, unit progress, provider failures, cancellation, retry budgets and admin policy controls.
+- Stage 1 — shared contract: complete. Provider-neutral workload model, strategies, lossless source units, fail-closed tool execution policy and regression tests.
+- Stage 2 — chat adapter: complete for conversation history preparation; original user input and provider routing remain unchanged.
+- Stage 3 — document/workspace adapters: integrated for uploaded document extraction, generated document formats, code-generation prompts and sandbox preflight.
+- Stage 4 — research and tool adapters: integrated for evidence provenance and pre-dispatch argument preparation.
+- Stage 5 — operations: partially implemented. Workspace map/reduce now reports completed unit IDs, failed unit identity and required-unit count, and blocks final synthesis on the first required-unit failure. Durable progress, correlation IDs, cancellation, bounded retry budgets and admin policy controls remain outstanding.
 
 ## Operational invariants
 
@@ -53,3 +64,14 @@ The planner is intentionally side-effect free:
 - Never execute incomplete/truncated native tool calls.
 - Never claim a document, research report, code change or tool action completed unless its required units and downstream executor have confirmed success.
 - Log correlation IDs, workload kind, strategy, unit counts, durations and error codes; do not log secrets or raw private document content by default.
+
+
+## Current configuration and limits
+
+- `REVELAAI_MAX_DOCUMENT_SOURCE_CHARS`: maximum extracted upload size accepted by the document service; defaults to 240,000 characters and is capped at 500,000.
+- `REVELAAI_CHAT_CONTEXT_TOKEN_BUDGET`: chat history preparation budget; defaults to 24,000 estimated tokens.
+- `REVELAAI_CONTEXT_CHUNK_CHARS`: shared chat context chunk size; defaults to 24,000 characters.
+- `REVELAAI_CONTEXT_MAX_CHUNKS`: shared chat context chunk ceiling; defaults to 32.
+- Workspace map/reduce uses 6,000-character units and a maximum of 12 units per request. A failed unit aborts synthesis.
+- Document upload planning uses 12,000-character units and a maximum of 32 units. Oversized sources fail explicitly rather than being silently truncated.
+- Sandbox execution limits, isolation and timeout remain controlled by the existing sandbox service.

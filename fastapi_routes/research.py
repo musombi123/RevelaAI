@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from typing import Any
 
 import requests
+from ai.context_guardian_adapters import prepare_research_workload
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -112,4 +113,25 @@ async def research(request: Request):
             {"error": "Research is temporarily unavailable."},
             status_code=503,
         )
-    return {"query": query, "sources": results, "realtime": True}
+    plan = prepare_research_workload(
+        query,
+        [{"source_id": item.get("url") or item.get("title"),
+          "url": item.get("url"), "title": item.get("title"),
+          "publisher": item.get("source"), "content": item.get("snippet")}
+         for item in results],
+        max_chunk_chars=12000, max_chunks=96,
+    ) if results else None
+    return {
+        "query": query, "sources": results, "realtime": True,
+        "context_processing": ({
+            "service": "context_guardian", "kind": plan.kind,
+            "strategy": plan.strategy, "source_count": plan.original_source_count,
+            "unit_count": plan.total_chunks, "estimated_tokens": plan.estimated_tokens,
+            "citation_identity_preserved": True, "warnings": list(plan.warnings),
+        } if plan else {
+            "service": "context_guardian", "kind": "research",
+            "strategy": "evidence_synthesis", "source_count": 0, "unit_count": 0,
+            "citation_identity_preserved": True,
+            "warnings": ["No evidence matched the research query."],
+        }),
+    }
