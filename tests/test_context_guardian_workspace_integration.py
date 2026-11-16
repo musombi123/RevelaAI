@@ -26,6 +26,7 @@ def test_workspace_guardian_runs_all_segments_before_synthesis(monkeypatch):
     assert provider["context_processing"]["service"] == "context_guardian"
     assert provider["context_processing"]["completed_units"] == 3
     assert provider["context_processing"]["synthesis_completed"] is True
+    assert len(provider["context_processing"]["completed_unit_ids"]) == 3
 
 
 def test_workspace_guardian_does_not_synthesize_after_segment_failure(monkeypatch):
@@ -45,6 +46,9 @@ def test_workspace_guardian_does_not_synthesize_after_segment_failure(monkeypatc
             source_kind="programming", filename="module.py",
         )
     assert error.value.status_code == 503
+    assert error.value.detail["code"] == "context_unit_failed"
+    assert error.value.detail["completed_units"][0]["index"] == 1
+    assert error.value.detail["failed_unit"]["index"] == 2
     assert len(calls) == 2  # no final synthesis call
 
 
