@@ -39,7 +39,7 @@ _ALLOWED_STRING_KEYS = {
     "title", "subtitle", "heading", "body", "footer", "closing",
     "salutation", "signatory", "signatory_title", "organization",
     "recipient", "recipient_organization", "sender", "subject",
-    "name", "text", "paragraphs", "bullets", "palette", "font_style",
+    "name", "text", "paragraphs", "bullets", "palette", "font_style", "brief", "template", "aspect_ratio", "layout", "exact_copy",
 }
 
 
