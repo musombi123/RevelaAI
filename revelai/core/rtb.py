@@ -231,3 +231,44 @@ def create_upgrade_proposal(title: str, description: str, actor: str) -> dict[st
     with _LOCK:
         collection("rtb_events").insert_one(proposal)
     return {key: value for key, value in proposal.items() if key != "actor"}
+
+
+def service_health_snapshot() -> dict[str, Any]:
+    """Probe only Blueprint-linked USECT cores through the existing safe adapter.
+
+    This operator-triggered network check is deliberately excluded from the
+    periodic local scheduler. The adapter enforces transport and response guards.
+    """
+    from ai.core_mesh import get_core_mesh_configuration_health
+
+    configuration = get_core_mesh_configuration_health()
+    probes = configuration.get("core_probes", {})
+    definitions = (
+        ("zero", "USECT-ZERO", "Body / defensive runtime"),
+        ("genesis", "Genesis / Core-ONE", "Invention and proposal engine"),
+        ("mind", "Infinite Mind / Core-TWO", "Long-horizon intelligence"),
+    )
+    services = []
+    for key, name, role in definitions:
+        probe = probes.get(key) if isinstance(probes, dict) else None
+        probe = probe if isinstance(probe, dict) else {}
+        reachable = probe.get("reachable") is True
+        services.append({
+            "id": key, "name": name, "role": role,
+            "status": "online" if reachable else "unavailable",
+            "configured": probe.get("configured") is True,
+            "reachable": reachable,
+            "reason": str(probe.get("reason") or "")[:80] or None,
+            "message": str(probe.get("message") or "No health result was returned.")[:400],
+        })
+    online = sum(1 for item in services if item["reachable"])
+    return {
+        "checked_at": str(configuration.get("checked_at") or _utc_now()),
+        "status": "online" if online == len(services) else ("degraded" if online else "offline"),
+        "summary": {"online": online, "total": len(services)},
+        "services": services,
+        "secrets_returned": configuration.get("secrets_returned") is False,
+        "source": "existing_core_mesh_authenticated_health_adapter",
+        "network_probe": True,
+        "automatic_actions": False,
+    }
