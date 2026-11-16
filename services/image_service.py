@@ -221,6 +221,7 @@ def generate_image_asset(
     brief = None
     image: Image.Image | None = None
     svg_name = None
+    print_meta = None
 
     logger.info("IMAGE ROUTED | request_id=%s | path=%s | kind=%s | ratio=%s", request_id,
                 "design" if is_design else "illustration", plan.get("kind"), ratio)
@@ -313,6 +314,8 @@ def generate_image_asset(
         "width": width,
         "height": height,
         "format_metadata": {
+            "language": options.get("language", "en"),
+            "text_direction": options.get("text_direction", "ltr"),
             **(preset_meta or {}),
             **(print_meta or {}),
             "dpi": options.get("dpi") or (preset_meta or {}).get("dpi"),
