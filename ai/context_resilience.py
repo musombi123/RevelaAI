@@ -29,7 +29,7 @@ def estimate_tokens(text: str) -> int:
     # The character heuristic intentionally errs high for code, identifiers,
     # punctuation-heavy JSON, and many non-English scripts.
     by_characters = math.ceil(len(value) / 2.8)
-    by_words = math.ceil(len(re.findall(r"\\S+", value)) * 1.35)
+    by_words = math.ceil(len(re.findall(r"\S+", value)) * 1.35)
     return max(1, by_characters, by_words)
 
 
@@ -88,8 +88,8 @@ def _choose_boundary(text: str, start: int, hard_end: int) -> int:
     """Prefer paragraph, line, sentence, then word boundaries without losing bytes."""
     search_start = start + max(1, int((hard_end - start) * 0.55))
     candidates = (
-        text.rfind("\\n\\n", search_start, hard_end),
-        text.rfind("\\n", search_start, hard_end),
+        text.rfind("\n\n", search_start, hard_end),
+        text.rfind("\n", search_start, hard_end),
         text.rfind(". ", search_start, hard_end),
         text.rfind("? ", search_start, hard_end),
         text.rfind("! ", search_start, hard_end),
@@ -98,7 +98,7 @@ def _choose_boundary(text: str, start: int, hard_end: int) -> int:
     boundary = max(candidates)
     if boundary >= search_start:
         # Keep the separator in the preceding chunk.
-        return boundary + (2 if text[boundary:boundary + 2] in {"\\n\\n", ". ", "? ", "! "} else 1)
+        return boundary + (2 if text[boundary:boundary + 2] in {"\n\n", ". ", "? ", "! "} else 1)
     return hard_end
 
 
@@ -137,7 +137,7 @@ def split_task_and_source(text: str) -> tuple[str, str]:
     """Separate common document markers from the instruction that accompanies them."""
     value = str(text or "").strip()
     marker = re.search(
-        r"(?:^|\\n)\\s*(?:document content|source content|source text|attached document|uploaded document|extracted document text|transcript)\\s*:\\s*\\n",
+        r"(?:^|\n)\s*(?:document content|source content|source text|attached document|uploaded document|extracted document text|transcript)\s*:\s*\n",
         value,
         flags=re.IGNORECASE,
     )
