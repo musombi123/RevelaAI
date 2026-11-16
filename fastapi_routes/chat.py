@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from typing import Any, Mapping
 
@@ -26,6 +27,18 @@ from services.user_preferences import build_user_preferences_context, is_user_me
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
 logger = logging.getLogger("revelaai.chat")
+
+
+def _max_chat_message_chars() -> int:
+    """Bound HTTP input size while allowing the Context Guard's supported chunks."""
+    try:
+        configured = int(os.getenv("REVELAAI_MAX_CHAT_MESSAGE_CHARS", "250000"))
+    except (TypeError, ValueError):
+        configured = 250000
+    return min(max(configured, 8000), 500000)
+
+
+MAX_CHAT_MESSAGE_CHARS = _max_chat_message_chars()
 
 
 def _load_personalization_context(user_oid) -> dict | None:
@@ -119,9 +132,16 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
         return JSONResponse(
             {"status": "error", "message": "message is required"}, status_code=400
         )
-    if len(message) > 8000:
+    if len(message) > MAX_CHAT_MESSAGE_CHARS:
         return JSONResponse(
-            {"status": "error", "message": "message must be 8,000 characters or fewer"},
+            {
+                "status": "error",
+                "code": "chat_input_too_large",
+                "message": (
+                    f"Message exceeds the configured {MAX_CHAT_MESSAGE_CHARS:,}-character "
+                    "chat limit. Divide the source into smaller documents and retry."
+                ),
+            },
             status_code=413,
         )
 
@@ -168,6 +188,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
     if preferences_context:
         context = context[-11:] + [preferences_context]
 
+    result: dict[str, Any] = {}
     try:
         identity_reply = get_identity_answer(message, interaction.get("hub", "auto"))
         self_description_reply = get_self_description_answer(message)
@@ -227,21 +248,39 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                     "capabilities": interaction["capabilities"],
                     "operator_tool": result.get("operator_tool"),
                     "tool_execution": result.get("tool_execution"),
+                    "context_processing": result.get("context_processing"),
                 },
             })
-        logger.warning("Provider pipeline returned no usable answer; switching to local fallback")
+        logger.warning("Provider pipeline returned no usable answer")
     except Exception:
-        logger.exception("Coordinated AI provider pipeline failed; using local fallback")
+        logger.exception("Coordinated AI provider pipeline failed")
 
     _record_brain_outcome(str(interaction.get("hub") or "general"), False, started_at)
-    logger.error("MODEL RESPONSE UNAVAILABLE | hub_used=%s | session=%s", interaction.get("hub"), session_id)
+    failure_code = str(result.get("error_code") or "MODEL_UNAVAILABLE")
+    failure_message = str(
+        result.get("response")
+        or "RevelaAI's configured text model did not return a usable answer. Please try again shortly."
+    )[:1600]
+    failure_status = (
+        413
+        if failure_code in {"gemini_input_too_large", "gemini_context_chunk_limit", "chat_input_too_large"}
+        else 502
+        if failure_code in {"gemini_output_incomplete", "gemini_output_truncated_empty"}
+        else 503
+    )
+    logger.error(
+        "MODEL RESPONSE UNAVAILABLE | hub_used=%s | session=%s | code=%s | status=%s",
+        interaction.get("hub"), session_id, failure_code, failure_status,
+    )
     return JSONResponse({
         "status": "error",
-        "code": "MODEL_UNAVAILABLE",
-        "message": "RevelaAI's configured text model did not return a usable answer. Please try again shortly.",
+        "code": failure_code,
+        "message": failure_message,
+        "provider_status_code": result.get("provider_status_code"),
+        "context_processing": result.get("context_processing"),
         "hub_requested": interaction.get("hubRequested", "auto"),
         "hub_used": interaction.get("hub", "general"),
-    }, status_code=503)
+    }, status_code=failure_status)
 
 
 async def _request_payload(request: Request) -> dict[str, Any]:
