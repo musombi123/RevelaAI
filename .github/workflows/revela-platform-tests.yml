@@ -40,7 +40,7 @@ jobs:
           python - <<'PY'
           from revela_platform.fastapi_app import app, revelaai_app
           paths = {getattr(route, "path", "") for route in app.routes}
-          native_paths = {getattr(route, "path", "") for route in revelaai_app.routes}
+          native_paths = set(revelaai_app.openapi().get("paths", {}))
           required = {
               "/v1/platform/health",
               "/v1/billing/buy",
