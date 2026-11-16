@@ -61,6 +61,8 @@ def guard_productivity_tool(tool_id: str, payload: dict[str, Any]) -> dict[str, 
         required.update({"services/workspace_engine.py", "fastapi_routes/workspace.py"})
     if str(tool_id).startswith("artifact_"):
         required.update({"services/artifact_service.py", "fastapi_routes/artifacts.py"})
+    if tool_id == "artifact_edit":
+        required.add("services/artifact_edit_service.py")
     discovered = set(service_files) | set(route_files)
     if not required.issubset(discovered):
         raise ProductivitySafetyError("META_ENGINEER_REGISTRATION_MISSING", "Meta Engineer could not verify the registered productivity modules.")
