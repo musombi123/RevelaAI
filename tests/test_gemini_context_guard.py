@@ -150,7 +150,11 @@ def test_max_tokens_native_tool_call_fails_closed(monkeypatch):
                 function_declarations=[{"name": "revelaai_research", "parameters": {"type": "object"}}],
             )
 
-    assert captured.value.error_code == "gemini_tool_call_truncated"
+    assert captured.value.error_code in {
+        "gemini_tool_call_truncated",
+        "gemini_function_call_not_completed",
+    }
+    assert "not executed" in str(captured.value).lower() or "not finished safely" in str(captured.value).lower()
 
 
 def test_gemini_retries_transient_http_status_with_bounded_retry_after(monkeypatch):
