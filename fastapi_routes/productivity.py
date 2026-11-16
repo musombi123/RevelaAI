@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
-import time
+from time import monotonic as monotonic_time
 import threading
 from collections import deque
 from datetime import datetime, time, timezone
@@ -38,7 +38,7 @@ _DOWNLOAD_RATE_BUCKETS: dict[str, deque[float]] = {}
 
 
 def _rate_limit_signed_download(key: str, limit: int = 30) -> None:
-    now = time.monotonic()
+    now = monotonic_time()
     with _DOWNLOAD_RATE_LOCK:
         bucket = _DOWNLOAD_RATE_BUCKETS.setdefault(key, deque())
         while bucket and now - bucket[0] > 60:
