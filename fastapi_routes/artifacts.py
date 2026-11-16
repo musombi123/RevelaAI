@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import os
 import threading
 import time
 from collections import defaultdict, deque
@@ -12,10 +13,11 @@ from typing import Any
 from zipfile import BadZipFile, ZipFile
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi.responses import RedirectResponse
 
 from services.artifact_service import (
     create_artifact_file, get_artifact, list_artifacts,
-    refresh_artifact_downloads,
+    refresh_artifact_downloads, update_artifact_canva,
 )
 from fastapi_routes.productivity import (
     _enforce_limit, _entitlement, _identity, _plan_tier, _record,
@@ -23,6 +25,145 @@ from fastapi_routes.productivity import (
 )
 
 router = APIRouter(prefix="/api/artifacts", tags=["Artifacts"])
+
+
+def _canva_http_error(exc):
+    from services.canva_service import CanvaIntegrationError
+    if isinstance(exc, CanvaIntegrationError):
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    raise exc
+
+
+@router.get("/canva/status")
+def get_canva_connection(request: Request):
+    from services.canva_service import canva_connection_status
+    _object_id, user_id = _identity(request)
+    _rate_limit("canva-status:" + hashlib.sha256(user_id.encode()).hexdigest(), 60)
+    safety = _safety("artifact_canva", {"operation": "connection_status"})
+    try:
+        status = canva_connection_status(user_id)
+    except Exception as exc:
+        _canva_http_error(exc)
+    return {"status": "success", "canva": status, "safety": safety}
+
+
+@router.get("/canva/connect")
+def connect_canva(request: Request):
+    from services.canva_service import create_oauth_authorization
+    _object_id, user_id = _identity(request)
+    _rate_limit("canva-connect:" + hashlib.sha256(user_id.encode()).hexdigest(), 10)
+    safety = _safety("artifact_canva", {"operation": "oauth_start"})
+    try:
+        authorization_url = create_oauth_authorization(user_id)
+    except Exception as exc:
+        _canva_http_error(exc)
+    return {
+        "status": "success",
+        "authorization_url": authorization_url,
+        "safety": safety,
+    }
+
+
+@router.get("/canva/callback")
+def canva_oauth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    from services.canva_service import complete_oauth, CanvaIntegrationError
+    _rate_limit("canva-callback:" + hashlib.sha256(str(state).encode()).hexdigest(), 12)
+    _safety("artifact_canva", {"operation": "oauth_callback", "code_present": bool(code), "error_present": bool(error)})
+    return_url = (
+        os.getenv("CANVA_FRONTEND_RETURN_URL", "").strip()
+        or os.getenv("REVELAAI_FRONTEND_URL", "").strip()
+        or os.getenv("FRONTEND_URL", "").strip()
+        or "https://revelacode.co.ke"
+    )
+    try:
+        if error:
+            raise CanvaIntegrationError("CANVA_USER_DENIED", "Canva authorization was cancelled or denied.", 400)
+        complete_oauth(code, state)
+        destination = "connected"
+    except CanvaIntegrationError as exc:
+        destination = "error"
+        code_value = exc.code[:80]
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    parsed = urlsplit(return_url)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query["canva_connection"] = destination
+    if destination == "error":
+        query["canva_error"] = code_value
+    return RedirectResponse(urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment)), status_code=303)
+
+
+@router.post("/{artifact_id}/canva")
+def start_or_continue_canva_import(artifact_id: str, request: Request):
+    from services.canva_service import (
+        CanvaIntegrationError, canva_connection_status, poll_import, start_import,
+    )
+    _object_id, user_id = _identity(request)
+    user_key = hashlib.sha256(user_id.encode()).hexdigest()
+    _rate_limit("canva-import:" + user_key, 20)
+    safety = _safety("artifact_canva", {"operation": "import", "artifact_id": artifact_id})
+    try:
+        artifact = get_artifact(user_id, artifact_id)
+        if not canva_connection_status(user_id).get("connected"):
+            return {
+                "status": "success",
+                "canva": {"connected": False, "status": "not_connected"},
+                "artifact": artifact,
+                "safety": safety,
+            }
+        current = str(artifact.get("canva_status") or "not_connected")
+        if current == "success" and artifact.get("canva_design_id"):
+            return {"status": "success", "artifact": artifact, "canva": {"status": "success"}, "safety": safety}
+        try:
+            job = poll_import(user_id, artifact_id) if artifact.get("canva_job_id") else start_import(user_id, artifact_id)
+        except CanvaIntegrationError as exc:
+            if exc.code != "CANVA_IMPORT_NOT_STARTED":
+                raise
+            job = start_import(user_id, artifact_id)
+        updated = get_artifact(user_id, artifact_id)
+        return {"status": "success", "artifact": updated, "canva": job, "safety": safety}
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    except CanvaIntegrationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+
+
+@router.get("/{artifact_id}/canva")
+def get_canva_import_status(artifact_id: str, request: Request):
+    from services.canva_service import CanvaIntegrationError, poll_import, refresh_edit_url
+    _object_id, user_id = _identity(request)
+    user_key = hashlib.sha256(user_id.encode()).hexdigest()
+    _rate_limit("canva-poll:" + user_key, 60)
+    safety = _safety("artifact_canva", {"operation": "poll_import", "artifact_id": artifact_id})
+    try:
+        artifact = get_artifact(user_id, artifact_id)
+        if not artifact.get("canva_job_id"):
+            return {"status": "success", "artifact": artifact, "canva": {"status": artifact.get("canva_status")}, "safety": safety}
+        canva = poll_import(user_id, artifact_id)
+        if canva.get("status") == "success" and canva.get("canva_design_id"):
+            canva = refresh_edit_url(user_id, artifact_id)
+        return {"status": "success", "artifact": get_artifact(user_id, artifact_id), "canva": canva, "safety": safety}
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    except CanvaIntegrationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+
+
+@router.post("/{artifact_id}/canva/refresh")
+def refresh_canva_edit_link(artifact_id: str, request: Request):
+    from services.canva_service import CanvaIntegrationError, refresh_edit_url
+    _object_id, user_id = _identity(request)
+    _rate_limit("canva-refresh:" + hashlib.sha256(user_id.encode()).hexdigest(), 30)
+    safety = _safety("artifact_canva", {"operation": "refresh_edit_url", "artifact_id": artifact_id})
+    try:
+        artifact = refresh_edit_url(user_id, artifact_id)
+        return {"status": "success", "canva": artifact, "artifact": get_artifact(user_id, artifact_id), "safety": safety}
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    except CanvaIntegrationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
 LOG = logging.getLogger("revelaai.artifacts")
 _MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 _RATE_LOCK = threading.Lock()

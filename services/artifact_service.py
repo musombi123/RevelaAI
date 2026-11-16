@@ -136,6 +136,7 @@ def _serialize(owner_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
         "format_downloads": links,
         "canva_design_id": manifest.get("canva_design_id"),
         "canva_edit_url": manifest.get("canva_edit_url"),
+        "canva_status": str(manifest.get("canva_status") or "not_connected"),
         "version": int(manifest.get("version") or 1),
         "edit_state": str(manifest.get("edit_state") or "idle"),
         "preview": manifest.get("preview"),
@@ -205,6 +206,8 @@ def register_artifact(
         "canva_design_id": None,
         "canva_edit_url": None,
         "canva_job_id": None,
+        "canva_status": "not_connected",
+        "canva_error": None,
         "version": 1,
         "edit_state": "idle",
         "preview": preview,
@@ -213,7 +216,13 @@ def register_artifact(
         "download_expires_at": int(time.time()) + 86400,
     }
     _atomic_json(folder / (artifact_id + ".artifact.json"), manifest)
-    return _serialize(owner_id, manifest)
+    # Connected users get an asynchronous Canva import job; local exports remain usable if Canva is unavailable.
+    try:
+        from services.canva_service import auto_import_artifact
+        auto_import_artifact(owner_id, artifact_id)
+    except Exception:
+        pass
+    return _serialize(owner_id, _load_manifest(owner_id, artifact_id))
 
 
 def create_artifact_file(
@@ -343,3 +352,28 @@ def refresh_artifact_downloads(
     _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
     artifact = _serialize(owner_id, manifest)
     return artifact, str(artifact["format_downloads"].get(selected) or "")
+
+
+def update_artifact_canva(owner_id: str, artifact_id: str, **changes: Any) -> dict[str, Any]:
+    """Persist only whitelisted Canva import metadata for the authenticated owner."""
+    allowed = {"canva_design_id", "canva_edit_url", "canva_job_id", "canva_status", "canva_error"}
+    if any(key not in allowed for key in changes):
+        raise ValueError("Unsupported Canva artifact field.")
+    manifest = _load_manifest(owner_id, artifact_id)
+    for key, value in changes.items():
+        if key in {"canva_design_id", "canva_job_id"} and value is not None:
+            value = str(value)[:180]
+        elif key == "canva_edit_url" and value is not None:
+            value = str(value)[:2048]
+            if not value.startswith("https://www.canva.com/"):
+                raise ValueError("Invalid Canva edit URL.")
+        elif key == "canva_status":
+            value = str(value or "not_connected")[:40]
+            if value not in {"not_connected", "in_progress", "success", "failed", "unsupported_format"}:
+                raise ValueError("Invalid Canva import state.")
+        elif key == "canva_error" and value is not None:
+            value = str(value)[:100]
+        manifest[key] = value
+    manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
+    return _serialize(owner_id, manifest)
