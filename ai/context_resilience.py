@@ -43,6 +43,21 @@ def estimate_messages_tokens(messages: Sequence[dict[str, Any]]) -> int:
     return total
 
 
+def adaptive_chunk_size(
+    source_chars: int,
+    configured_chunk_chars: int,
+    *,
+    force: bool = False,
+    minimum_chunk_chars: int = 256,
+) -> int:
+    """Choose a bounded chunk size; force mode targets at least two source pieces."""
+    configured = max(minimum_chunk_chars, int(configured_chunk_chars))
+    length = max(0, int(source_chars))
+    if not force or length <= 1:
+        return configured
+    return min(configured, max(minimum_chunk_chars, math.ceil(length / 2)))
+
+
 def compact_messages(
     messages: Sequence[dict[str, Any]],
     *,
@@ -182,6 +197,7 @@ def is_input_token_limit_error(
 
 __all__ = [
     "TextChunk",
+    "adaptive_chunk_size",
     "compact_messages",
     "estimate_messages_tokens",
     "estimate_tokens",
