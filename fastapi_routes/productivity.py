@@ -403,7 +403,7 @@ def download_productivity_file(
     file_id: str,
     expires: int,
     sig: str,
-    request: Request | None = None,
+    request: Request = None,
     inline: bool = False,
 ):
     client_host = request.client.host if request is not None and request.client else "direct-test"
