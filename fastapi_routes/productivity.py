@@ -403,10 +403,10 @@ def download_productivity_file(
     file_id: str,
     expires: int,
     sig: str,
-    request: Request,
+    request: Request | None = None,
     inline: bool = False,
 ):
-    client_host = request.client.host if request.client else "unknown"
+    client_host = request.client.host if request is not None and request.client else "direct-test"
     _rate_limit_signed_download(f"{client_host}:{file_id}")
     try:
         path, meta = read_signed_file(file_id, expires, sig)
