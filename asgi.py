@@ -50,6 +50,7 @@ from fastapi_routes.vision import router as vision_router
 from fastapi_routes.agrodoctor import router as agrodoctor_router
 from fastapi_routes.voice import router as voice_router
 from fastapi_routes.rtb import router as rtb_router
+from revelai.core.rtb_scheduler import rtb_monitor_loop
 from fastapi_routes.whatsapp import router as whatsapp_router
 
 from services.http_config import CORS_ORIGINS
@@ -59,6 +60,7 @@ from services.security_state import SCI_RATE_LOCK, SCI_REQUEST_TIMES, SCI_THROTT
 logger = logging.getLogger("revelaai.asgi")
 
 _daily_learning_task: asyncio.Task | None = None
+_rtb_monitor_task: asyncio.Task | None = None
 
 
 def _seconds_until_daily_learning(now: datetime | None = None) -> float:
@@ -291,6 +293,27 @@ async def start_daily_learning_scheduler() -> None:
     enabled = os.getenv("REVELAAI_DAILY_LEARNING_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
     if enabled and (_daily_learning_task is None or _daily_learning_task.done()):
         _daily_learning_task = asyncio.create_task(_daily_learning_loop(), name="revelaai-daily-learning")
+
+
+@app.on_event("startup")
+async def start_rtb_monitor() -> None:
+    """Start the bounded read-only RTB monitor in this ASGI worker."""
+    global _rtb_monitor_task
+    enabled = os.getenv("REVELAAI_RTB_SCHEDULER_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+    if enabled and (_rtb_monitor_task is None or _rtb_monitor_task.done()):
+        _rtb_monitor_task = asyncio.create_task(rtb_monitor_loop(), name="revelaai-rtb-monitor")
+
+
+@app.on_event("shutdown")
+async def stop_rtb_monitor() -> None:
+    global _rtb_monitor_task
+    if _rtb_monitor_task is not None:
+        _rtb_monitor_task.cancel()
+        try:
+            await _rtb_monitor_task
+        except asyncio.CancelledError:
+            pass
+        _rtb_monitor_task = None
 
 
 @app.on_event("shutdown")
