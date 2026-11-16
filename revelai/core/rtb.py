@@ -11,6 +11,7 @@ import os
 import platform
 import shutil
 import threading
+import tempfile
 from datetime import datetime, timezone
 from typing import Any
 
@@ -99,7 +100,7 @@ def run_diagnostics() -> dict[str, Any]:
         "status": "ok" if enabled else "disabled",
         "detail": "RTB operational switch.",
     })
-    disk = shutil.disk_usage(os.getenv("TMPDIR") or "/tmp")
+    disk = shutil.disk_usage(tempfile.gettempdir())
     free_ratio = disk.free / max(1, disk.total)
     checks.append({
         "id": "temporary_storage",
@@ -190,8 +191,9 @@ def recent_events(limit: int = 30) -> list[dict[str, Any]]:
     rows = collection("rtb_events").find({}).sort("created_at", -1).limit(bounded)
     return [
         {
-            "cycle_id": str(row.get("cycle_id", "")),
-            "status": str(row.get("status", "unknown")),
+            "cycle_id": str(row.get("cycle_id", row.get("proposal_id", ""))),
+            "event_type": str(row.get("event_type", "diagnostic_cycle")),
+            "status": str(row.get("status", "recorded")),
             "finding_count": int(row.get("finding_count", 0)),
             "created_at": str(row.get("created_at", "")),
             "policy_version": str(row.get("policy_version", _POLICY_VERSION)),
