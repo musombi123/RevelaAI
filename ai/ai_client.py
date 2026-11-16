@@ -1321,10 +1321,19 @@ def _extract_gemini_function_calls(data: Any) -> list[dict[str, Any]]:
                 error_code="gemini_invalid_function_call",
             )
         if finish_reason != "STOP":
+            truncated = finish_reason.upper() == "MAX_TOKENS"
             raise AIClientError(
-                "Gemini function call did not finish safely.",
+                (
+                    "Gemini returned a truncated native tool call. The incomplete tool request was not executed."
+                    if truncated
+                    else "Gemini function call did not finish safely."
+                ),
                 provider="gemini",
-                error_code="gemini_function_call_not_completed",
+                error_code=(
+                    "gemini_tool_call_truncated"
+                    if truncated
+                    else "gemini_function_call_not_completed"
+                ),
             )
         calls.append({"name": name, "arguments": arguments})
         if len(calls) > 4:
