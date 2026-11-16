@@ -226,6 +226,14 @@ GEMINI_MAX_OUTPUT_CONTINUATIONS = max(
     0,
     int(os.getenv("GEMINI_MAX_OUTPUT_CONTINUATIONS", "2")),
 )
+GEMINI_TRANSIENT_RETRIES = max(
+    0,
+    min(3, int(os.getenv("GEMINI_TRANSIENT_RETRIES", "2"))),
+)
+GEMINI_RETRY_MAX_DELAY_SECONDS = max(
+    0.1,
+    min(5.0, float(os.getenv("GEMINI_RETRY_MAX_DELAY_SECONDS", "3"))),
+)
 
 GEMINI_TEMPERATURE = float(
     os.getenv(
@@ -1528,41 +1536,61 @@ def _request_gemini(
 
     started = time.time()
 
-    try:
+    response = None
+    for attempt in range(GEMINI_TRANSIENT_RETRIES + 1):
+        try:
+            response = requests.post(
+                url,
+                headers=headers,
+                json=payload,
+                timeout=(
+                    GEMINI_CONNECT_TIMEOUT,
+                    GEMINI_READ_TIMEOUT,
+                ),
+            )
+        except requests.Timeout as exc:
+            raise AIClientError(
+                "Gemini request timed out.",
+                provider="gemini",
+                error_code="gemini_timeout",
+            ) from exc
+        except requests.ConnectionError as exc:
+            raise AIClientError(
+                "Could not connect to Gemini.",
+                provider="gemini",
+                error_code="gemini_connection_error",
+            ) from exc
+        except requests.RequestException as exc:
+            raise AIClientError(
+                "Gemini request failed.",
+                provider="gemini",
+                error_code="gemini_request_error",
+            ) from exc
 
-        response = requests.post(
-            url,
-            headers=headers,
-            json=payload,
-            timeout=(
-                GEMINI_CONNECT_TIMEOUT,
-                GEMINI_READ_TIMEOUT,
-            ),
+        if response.status_code not in {429, 500, 502, 503, 504}:
+            break
+        if attempt >= GEMINI_TRANSIENT_RETRIES:
+            break
+
+        retry_after = None
+        try:
+            retry_after = float(response.headers.get("Retry-After", ""))
+        except (TypeError, ValueError, AttributeError):
+            retry_after = None
+        delay = retry_after if retry_after is not None else 0.5 * (2 ** attempt)
+        delay = min(max(0.1, delay), GEMINI_RETRY_MAX_DELAY_SECONDS)
+        print(
+            "GEMINI transient retry | "
+            f"status={response.status_code} | attempt={attempt + 1} | delay={delay:.1f}s"
         )
+        time.sleep(delay)
 
-    except requests.Timeout as exc:
-
+    if response is None:
         raise AIClientError(
-            "Gemini request timed out.",
+            "Gemini did not return an HTTP response.",
             provider="gemini",
-            error_code="gemini_timeout",
-        ) from exc
-
-    except requests.ConnectionError as exc:
-
-        raise AIClientError(
-            "Could not connect to Gemini.",
-            provider="gemini",
-            error_code="gemini_connection_error",
-        ) from exc
-
-    except requests.RequestException as exc:
-
-        raise AIClientError(
-            "Gemini request failed.",
-            provider="gemini",
-            error_code="gemini_request_error",
-        ) from exc
+            error_code="gemini_empty_http_response",
+        )
 
     elapsed = (
         time.time() - started
