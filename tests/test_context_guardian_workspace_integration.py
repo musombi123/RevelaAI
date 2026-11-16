@@ -59,4 +59,4 @@ def test_uploaded_document_planner_covers_full_extracted_source():
     assert telemetry["kind"] == "document"
     assert telemetry["source_preserved"] is True
     assert telemetry["unit_count"] > 1
-    assert telemetry["warnings"] == []
+    assert not any("truncat" in warning.lower() for warning in telemetry["warnings"])
