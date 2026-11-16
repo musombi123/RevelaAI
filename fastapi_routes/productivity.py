@@ -54,6 +54,7 @@ TOOL_CATALOG = [
     {"id":"powerpoint","label":"PowerPoint","description":"Generate editable PPTX slide decks and PDF previews.","phase":1,"free":True,"plus":True},
     {"id":"workspace_execute","label":"Workspace Engine","description":"Execute authenticated document, source-code, image-design, image-editing, promotional and dataset-analysis tasks with signed artifact delivery.","phase":1,"free":True,"plus":True},
     {"id":"artifact_upload","label":"Artifact Uploads","description":"Store user uploads in the private artifact workspace with signed exports.","phase":1,"free":True,"plus":True},
+    {"id":"image_generation","label":"Image Generation","description":"Create image, banner and logo assets with signed export delivery.","phase":1,"free":True,"plus":True},
     {"id":"sandbox_python","label":"Python Sandbox","description":"Run approved Python workloads in an isolated, no-network container.","phase":1,"free":True,"plus":True},
     {"id":"analytics","label":"Data Analytics","description":"Profile, clean, query and analyze CSV/XLSX/JSON data.","phase":2,"free":False,"plus":True},
     {"id":"accounting","label":"Accounting","description":"Double-entry accounting, financial statements, budgets and reconciliations.","phase":2,"free":False,"plus":True},
@@ -62,9 +63,9 @@ TOOL_CATALOG = [
     {"id":"robotics","label":"Robotics","description":"Kinematics, control design, URDF and safe robotics engineering.","phase":3,"free":False,"plus":True},
 ]
 
-FREE_CAPS = {"research_global":5,"spreadsheet":2,"word":1,"powerpoint":1,"sandbox_python":1,"workspace_execute":2,"artifact_upload":5}
-PLUS_CAPS = {"research_global":60,"spreadsheet":40,"word":20,"powerpoint":20,"sandbox_python":10,"workspace_execute":30,"artifact_upload":50}
-PRO_CAPS = {"research_global":250,"spreadsheet":150,"word":80,"powerpoint":80,"sandbox_python":60,"workspace_execute":100,"artifact_upload":200}
+FREE_CAPS = {"research_global":5,"spreadsheet":2,"word":1,"powerpoint":1,"sandbox_python":1,"workspace_execute":2,"artifact_upload":5,"image_generation":6}
+PLUS_CAPS = {"research_global":60,"spreadsheet":40,"word":20,"powerpoint":20,"sandbox_python":10,"workspace_execute":30,"artifact_upload":50,"image_generation":150}
+PRO_CAPS = {"research_global":250,"spreadsheet":150,"word":80,"powerpoint":80,"sandbox_python":60,"workspace_execute":100,"artifact_upload":200,"image_generation":500}
 
 
 def _identity(request: Request, payload: dict[str, Any] | None = None) -> tuple[str, str]:
