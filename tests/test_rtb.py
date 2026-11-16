@@ -65,3 +65,34 @@ def test_scheduler_interval_is_bounded(monkeypatch):
     assert _interval_seconds() == 60
     monkeypatch.setenv("REVELAAI_RTB_INTERVAL_SECONDS", "99999")
     assert _interval_seconds() == 3600
+
+
+def test_service_health_snapshot_uses_existing_core_mesh_adapter(monkeypatch):
+    from revelai.core import rtb
+    monkeypatch.setattr("ai.core_mesh.get_core_mesh_configuration_health", lambda: {
+        "checked_at": "2026-11-16T12:00:00+00:00", "secrets_returned": False,
+        "core_probes": {
+            "zero": {"configured": True, "reachable": True, "message": "ZERO answered."},
+            "genesis": {"configured": True, "reachable": False, "reason": "upstream_http_401", "message": "Genesis rejected credential."},
+            "mind": {"configured": False, "reachable": False, "reason": "core_service_not_configured", "message": "Mind URL missing."},
+        },
+    })
+    snapshot = rtb.service_health_snapshot()
+    assert snapshot["summary"] == {"online": 1, "total": 3}
+    assert snapshot["status"] == "degraded"
+    assert snapshot["services"][0]["status"] == "online"
+    assert snapshot["services"][1]["reason"] == "upstream_http_401"
+    assert snapshot["services"][2]["configured"] is False
+    assert snapshot["secrets_returned"] is True
+    assert snapshot["automatic_actions"] is False
+
+
+def test_service_health_snapshot_never_returns_credentials(monkeypatch):
+    from revelai.core import rtb
+    monkeypatch.setattr("ai.core_mesh.get_core_mesh_configuration_health", lambda: {
+        "core_probes": {"zero": {"reachable": False, "message": "Unavailable."}},
+    })
+    snapshot = rtb.service_health_snapshot()
+    assert "token" not in str(snapshot).lower()
+    assert snapshot["network_probe"] is True
+    assert snapshot["automatic_actions"] is False
