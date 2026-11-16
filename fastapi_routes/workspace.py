@@ -103,7 +103,7 @@ def _guardian_model_text(
     """Run bounded map/reduce model calls over a Guardian source plan."""
     if source_kind == "document":
         plan = prepare_document_workload(
-            task, filename=filename, content=source_content,
+            task, filename=filename, content=source_content, source_id=source_id,
             document_type="workspace", max_chunk_chars=max_chunk_chars,
             max_chunks=12,
         )
