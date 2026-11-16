@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from fastapi_routes.auth import resolve_revelacode_user
+from revelai.core.rtb_services import ecosystem_health_snapshot
 from revelai.core.rtb import (
     autonomy_policy,
     capability_inventory,
@@ -78,6 +79,7 @@ async def rtb_dashboard(request: Request):
         "brain": "real_time_brain",
         "policy": autonomy_policy(),
         "capabilities": capability_inventory(),
+        "ecosystem_services": await run_in_threadpool(ecosystem_health_snapshot),
         "last_known_cycles": await run_in_threadpool(recent_events, 10),
         "identity_scope": "authenticated_platform_session",
     }
@@ -103,6 +105,27 @@ async def rtb_service_health(request: Request):
         }, status_code=503)
     return {"status": "ok", "services": snapshot}
 
+@router.get("/ecosystem/services")
+async def rtb_ecosystem_service_health(request: Request):
+    """Operator-triggered scan of the configured RevelaCode backend health contract."""
+    user_id, error = await _identity(request, operator=True)
+    if error:
+        return error
+    if os.getenv("REVELAAI_RTB_ENABLED", "true").strip().lower() not in {
+        "1", "true", "yes", "on"
+    }:
+        return JSONResponse({"status": "disabled", "code": "rtb_disabled"}, status_code=503)
+    try:
+        snapshot = await run_in_threadpool(ecosystem_health_snapshot)
+    except Exception:
+        return JSONResponse({
+            "status": "error",
+            "code": "rtb_ecosystem_scan_unavailable",
+            "message": "Ecosystem health could not be assembled. Check backend health configuration and retry.",
+        }, status_code=503)
+    return {"status": "ok", "services": snapshot}
+
+
 @router.post("/diagnostics/run")
 async def rtb_run_diagnostics(request: Request):
     user_id, error = await _identity(request, operator=True)
@@ -116,6 +139,20 @@ async def rtb_run_diagnostics(request: Request):
             status_code=503,
         )
     cycle = await run_in_threadpool(run_diagnostics)
+    ecosystem = await run_in_threadpool(ecosystem_health_snapshot)
+    cycle["ecosystem_services"] = ecosystem
+    cycle["external_network_calls"] = any(
+        item.get("id") == "revelacode_backend"
+        and item.get("status") not in {"not_configured", "blocked"}
+        for item in ecosystem.get("services", [])
+    )
+    if ecosystem.get("status") == "degraded":
+        cycle["status"] = "warning"
+        cycle["findings"].append({
+            "check_id": "ecosystem_services",
+            "severity": "warning",
+            "summary": "The configured RevelaCode Backend health check did not pass.",
+        })
     try:
         audit = await run_in_threadpool(record_cycle, cycle, user_id)
     except Exception:
