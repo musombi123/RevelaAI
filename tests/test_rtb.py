@@ -1,0 +1,53 @@
+"""Regression tests for the bounded Revela RTB control plane."""
+from unittest.mock import patch
+
+import pytest
+
+from revelai.core import rtb
+
+
+def test_policy_never_enables_unattended_mutation_or_deployment(monkeypatch):
+    monkeypatch.setenv("REVELAAI_RTB_AUTONOMY_LEVEL", "5")
+    policy = rtb.autonomy_policy()
+    assert policy["current_level"] == 5
+    assert policy["automatic_execution_enabled"] is False
+    assert policy["automatic_deployment_enabled"] is False
+    assert policy["automatic_source_mutation_enabled"] is False
+    assert "security_policy_changes" in policy["human_approval_required_for"]
+
+
+def test_diagnostics_are_read_only_and_do_not_expose_secret_values(monkeypatch):
+    monkeypatch.setenv("MONGO_URI", "mongodb://secret-value")
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-api-key")
+    result = rtb.run_diagnostics()
+    assert result["side_effects"] is False
+    assert result["source_mutations"] is False
+    assert result["external_network_calls"] is False
+    assert "secret-value" not in str(result)
+    assert "secret-api-key" not in str(result)
+    config = next(item for item in result["checks"] if item["id"] == "configuration_presence")
+    assert config["present"]["MONGO_URI"] is True
+
+
+def test_cycle_audit_is_minimized(monkeypatch):
+    fake = type("FakeCollection", (), {"insert_one": lambda self, row: setattr(self, "row", row)})()
+    monkeypatch.setattr(rtb, "collection", lambda name: fake)
+    cycle = {"cycle_id": "RTB-123", "status": "ok", "findings": [], "prompt": "private"}
+    result = rtb.record_cycle(cycle, "operator-1")
+    assert result["recorded"] is True
+    assert fake.row["cycle_id"] == "RTB-123"
+    assert "prompt" not in fake.row
+    assert "operator-1" in fake.row["actor"]
+
+
+def test_upgrade_proposals_are_non_executable_and_validated(monkeypatch):
+    fake = type("FakeCollection", (), {"insert_one": lambda self, row: setattr(self, "row", row)})()
+    monkeypatch.setattr(rtb, "collection", lambda name: fake)
+    result = rtb.create_upgrade_proposal("Improve cache", "Measure cache hit rate and propose safe tuning.", "operator-1")
+    assert result["status"] == "awaiting_human_review"
+    assert result["automatic_execution"] is False
+    assert result["automatic_merge"] is False
+    assert result["automatic_deployment"] is False
+    assert "operator-1" not in result
+    with pytest.raises(ValueError):
+        rtb.create_upgrade_proposal("", "description", "operator-1")
