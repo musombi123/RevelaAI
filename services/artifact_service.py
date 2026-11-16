@@ -122,12 +122,17 @@ def _serialize(owner_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
     preferred = str(manifest.get("primary_format") or "").upper()
     if preferred not in links and formats:
         preferred = formats[0]
+    preview_format = next((name for name in ("PNG", "JPG", "SVG") if name in links), preferred)
+    preview_url = links.get(preview_format)
+    if preview_url:
+        preview_url += "&inline=true"
     return {
         "id": str(manifest["artifact_id"]),
         "type": str(manifest.get("type") or "other"),
         "title": str(manifest.get("title") or "RevelaAI artifact"),
         "formats": formats,
         "download_url": links.get(preferred),
+        "preview_url": preview_url,
         "format_downloads": links,
         "canva_design_id": manifest.get("canva_design_id"),
         "canva_edit_url": manifest.get("canva_edit_url"),
