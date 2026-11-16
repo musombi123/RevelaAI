@@ -92,8 +92,8 @@ def prepare_programming_workload(
         source_text = source_by_id.get(str(item.get("source_id") or ""), "")
         start, end = int(item.get("start", 0)), int(item.get("end", 0))
         metadata = dict(item.get("metadata") or {})
-        metadata["line_start"] = source_text.count("\\n", 0, start) + 1
-        metadata["line_end"] = source_text.count("\\n", 0, end) + (0 if end > start and source_text[end - 1:end] == "\\n" else 1)
+        metadata["line_start"] = source_text.count("\n", 0, start) + 1
+        metadata["line_end"] = source_text.count("\n", 0, end) + (0 if end > start and source_text[end - 1:end] == "\n" else 1)
         item["metadata"] = metadata
         units.append(item)
     from dataclasses import replace
