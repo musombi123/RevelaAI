@@ -50,6 +50,18 @@ logger = logging.getLogger("revelaai.fastapi.ai")
 MAX_BODY_BYTES = MAX_CONTENT_LENGTH
 
 
+def _max_ai_message_chars() -> int:
+    """Align the native /ai request ceiling with bounded Gemini context processing."""
+    try:
+        configured = int(os.getenv("REVELAAI_MAX_AI_MESSAGE_CHARS", "250000"))
+    except (TypeError, ValueError):
+        configured = 250000
+    return min(max(configured, 8000), 500000)
+
+
+MAX_AI_MESSAGE_CHARS = _max_ai_message_chars()
+
+
 def _error(code: str, message: str, status_code: int, request_id: str | None = None):
     body = error_response(code, message)
     if isinstance(body, dict) and request_id:
@@ -331,8 +343,16 @@ def _ai_sync(
 
     if not message:
         return _error("EMPTY_MESSAGE", "Message or file required.", 400, request_id)
-    if len(message) > 80_000:
-        return _error("MESSAGE_TOO_LARGE", "Message exceeds the allowed size.", 413, request_id)
+    if len(message) > MAX_AI_MESSAGE_CHARS:
+        return _error(
+            "MESSAGE_TOO_LARGE",
+            (
+                f"Message exceeds the configured {MAX_AI_MESSAGE_CHARS:,}-character limit. "
+                "Divide the source into smaller documents and retry."
+            ),
+            413,
+            request_id,
+        )
 
     try:
         previous_context, memory_source = resolve_conversation_context(
@@ -455,12 +475,23 @@ def _ai_sync(
 
         assistant_text = str(ai_result.get("response") or "").strip()
         if ai_result.get("error") or not assistant_text:
-            return _error(
-                "MODEL_UNAVAILABLE",
-                "RevelaAI's configured text model did not return a usable answer. Please try again shortly.",
-                503,
-                request_id,
+            error_code = str(ai_result.get("error_code") or "MODEL_UNAVAILABLE")[:80]
+            error_message = (
+                assistant_text
+                or "RevelaAI's configured text model did not return a usable answer. Please try again shortly."
+            )[:1600]
+            error_status = (
+                413
+                if error_code in {"gemini_input_too_large", "gemini_context_chunk_limit"}
+                else 502
+                if error_code in {"gemini_output_incomplete", "gemini_output_truncated_empty"}
+                else 503
             )
+            error_body = error_response(error_code, error_message)
+            error_body["request_id"] = request_id
+            if ai_result.get("context_processing") is not None:
+                error_body["context_processing"] = ai_result.get("context_processing")
+            return JSONResponse(error_body, status_code=error_status)
 
         requested_hub = interaction.get("hubRequested", "auto")
         selected_hub = interaction.get("hub", "general")
@@ -579,6 +610,7 @@ def _ai_sync(
             "interaction_tone": interaction.get("interactionTone", "neutral"),
             "capabilities": interaction.get("capabilities", []),
             "confidence": ai_result.get("confidence", "medium"),
+            "context_processing": ai_result.get("context_processing"),
             "online": online_data,
             "biashara": orchestrator_data.get("biashara", {}),
             "agriculture": orchestrator_data.get("agriculture", {}),
