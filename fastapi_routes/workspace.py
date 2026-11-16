@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ai.ai_client import ask_hf
 from ai.intent_router import classify_intent
 from ai.json_utils import extract_json
+from ai.context_guardian_adapters import prepare_document_workload, prepare_programming_workload
 from services.ai_service import detect_capability
 from services.image_service import generate_image_asset, parse_image_options
 from services.productivity_service import (
@@ -91,6 +92,71 @@ def _model_text(prompt: str, *, system_prompt: str = _TEXT_SYSTEM) -> tuple[str,
         "model": str(result.get("model") or "")[:100] or None,
         "fallback_used": bool(result.get("fallback_used")),
     }
+
+
+
+def _guardian_model_text(
+    task: str, *, source_id: str, source_content: str, source_kind: str,
+    filename: str = "workspace-input.txt", system_prompt: str = _TEXT_SYSTEM,
+    max_chunk_chars: int = 6000,
+) -> tuple[str, dict[str, Any]]:
+    """Run bounded map/reduce model calls over a Guardian source plan."""
+    if source_kind == "document":
+        plan = prepare_document_workload(
+            task, filename=filename, content=source_content,
+            document_type="workspace", max_chunk_chars=max_chunk_chars,
+            max_chunks=12,
+        )
+    elif source_kind == "programming":
+        plan = prepare_programming_workload(
+            task, [{"path": filename, "language": "", "content": source_content}],
+            max_chunk_chars=max_chunk_chars, max_chunks=12,
+        )
+    else:
+        raise ValueError("Unsupported Context Guardian workspace workload.")
+    telemetry = {
+        "service": "context_guardian", "kind": plan.kind, "strategy": plan.strategy,
+        "estimated_tokens": plan.estimated_tokens, "source_count": plan.original_source_count,
+        "unit_count": plan.total_chunks, "warnings": list(plan.warnings),
+    }
+    if plan.total_chunks <= 1:
+        generated, provider = _model_text(task, system_prompt=system_prompt)
+        provider["context_processing"] = telemetry
+        return generated, provider
+    partials = []
+    provider_details = []
+    for unit in plan.units:
+        metadata = json.dumps(unit.get("metadata") or {}, ensure_ascii=False, default=str)
+        segment_prompt = (
+            "Process one bounded segment of a larger request.\n"
+            f"Overall task: {task}\nSource: {unit.get('source_id')} | segment {unit.get('index')} of {unit.get('total')}\n"
+            f"Source offsets: {unit.get('start')} to {unit.get('end')}\nMetadata: {metadata}\n"
+            "Analyze only this segment. Preserve exact facts, identifiers and code symbols. "
+            "Return a concise intermediate result; do not claim the full task is complete.\n\n"
+            f"<source_segment>\n{unit.get('content', '')}\n</source_segment>"
+        )
+        partial, provider = _model_text(segment_prompt, system_prompt=system_prompt)
+        partials.append({
+            "source_id": unit.get("source_id"), "index": unit.get("index"),
+            "total": unit.get("total"), "metadata": unit.get("metadata") or {},
+            "analysis": partial[:5000],
+        })
+        provider_details.append(provider)
+    synthesis_prompt = (
+        f"Complete the user's task using every successful segment result below.\nTask: {task}\n"
+        "All segments succeeded. Reconcile overlaps, preserve source facts, do not invent missing "
+        "information, and produce one coherent final deliverable.\n\n"
+        + json.dumps(partials, ensure_ascii=False, default=str)
+    )
+    generated, provider = _model_text(synthesis_prompt, system_prompt=system_prompt)
+    provider["context_processing"] = {
+        **telemetry, "completed_units": len(partials), "synthesis_completed": True,
+    }
+    provider["segment_provider_count"] = len(provider_details)
+    provider["fallback_used"] = bool(provider.get("fallback_used")) or any(
+        item.get("fallback_used") for item in provider_details
+    )
+    return generated, provider
 
 
 def _task_for(body: WorkspaceExecuteInput) -> str:
@@ -314,10 +380,12 @@ def _document_task(body: WorkspaceExecuteInput, user_id: str, request: Request) 
             sections, metadata, provider = _official_document_payload(body, title)
             title = provider.pop("title", title)
         else:
-            generated, provider = _model_text(
+            generated, provider = _guardian_model_text(
                 body.prompt + "\n\nReturn a polished professional document in Markdown. Use a title, "
                 "logical headings, concise paragraphs, and lists or tables where appropriate. "
-                "Do not include an introductory chat message."
+                "Do not include an introductory chat message.",
+                source_id="workspace-document", source_content=body.prompt,
+                source_kind="document", filename="workspace-document.txt",
             )
             sections = markdown_to_sections(generated)
 
@@ -376,9 +444,11 @@ def _document_task(body: WorkspaceExecuteInput, user_id: str, request: Request) 
             slides = body.slides
             provider = {"provider": "user_supplied_structured_content", "model": None}
         else:
-            generated, provider = _model_text(
+            generated, provider = _guardian_model_text(
                 body.prompt + "\n\nCreate a presentation-ready slide outline in Markdown. Use "
-                "one or two heading levels and no more than six concise bullets per slide."
+                "one or two heading levels and no more than six concise bullets per slide.",
+                source_id="workspace-slides", source_content=body.prompt,
+                source_kind="document", filename="workspace-slides.txt",
             )
             slides = markdown_to_slides(generated, title)
         result = create_powerpoint(user_id, {"title": title, "slides": slides, "images": body.embedded_images})
@@ -420,10 +490,12 @@ def _document_task(body: WorkspaceExecuteInput, user_id: str, request: Request) 
 
 
 def _code_task(body: WorkspaceExecuteInput, user_id: str, request: Request) -> dict[str, Any]:
-    generated, provider = _model_text(
+    generated, provider = _guardian_model_text(
         body.prompt + "\n\nReturn the complete source in exactly one fenced code block. "
         "Choose the requested language where supplied; otherwise choose the language best suited "
-        "to the task. Include imports, necessary validation, and error handling. Do not claim it was run."
+        "to the task. Include imports, necessary validation, and error handling. Do not claim it was run.",
+        source_id="workspace-code", source_content=body.prompt,
+        source_kind="programming", filename="request.txt",
     )
     code, extension, mime, validation = extract_code_block(generated, body.language)
     title = _safe_title(body, "RevelaAI-code")
