@@ -4848,39 +4848,65 @@ def ask_hf(
     # =========================================================
 
     if provider_errors:
-
         last = provider_errors[-1]
+        gemini_failure = next(
+            (
+                item for item in provider_errors
+                if item.get("provider") == "gemini"
+            ),
+            None,
+        )
+        preferred = gemini_failure or last
+        failure_code = str(preferred.get("error_code") or "text_generation_failed")
+        failure_status = preferred.get("status_code")
+        detail = str(preferred.get("error") or "")[:900]
+
+        if failure_code in {
+            "gemini_chunk_processing_failed",
+            "gemini_chunk_synthesis_failed",
+            "gemini_context_chunk_limit",
+            "gemini_chunk_empty_result",
+            "gemini_input_too_large",
+            "gemini_output_incomplete",
+        }:
+            user_message = detail or (
+                "RevelaAI could not complete the long-input analysis. "
+                "No partial analysis was presented as a completed answer."
+            )
+        elif failure_status == 429:
+            user_message = (
+                "Gemini is rate-limiting this request or the configured project has reached a quota. "
+                "No complete answer was generated. Please retry after the quota window resets. "
+                "Configured backup text providers also did not complete this request."
+            )
+        elif failure_status in {500, 502, 503, 504} or failure_code in {
+            "gemini_timeout", "gemini_connection_error"
+        }:
+            user_message = (
+                "RevelaAI could not reach a healthy Gemini generation service after bounded retries. "
+                "No complete answer was generated. Please retry when the provider recovers. "
+                "Configured backup text providers also did not complete this request."
+            )
+        elif failure_code == "gemini_output_truncated_empty":
+            user_message = (
+                "Gemini exhausted its output-token budget before returning usable text. "
+                "No incomplete answer was marked as complete. Please narrow the requested scope and retry."
+            )
+        else:
+            user_message = (
+                "RevelaAI could not complete this generation with the configured text providers. "
+                "No complete answer was generated. Please retry or reduce the request."
+            )
 
         return {
             "success": False,
-            "response": "",
-            "error": (
-                last.get(
-                    "error"
-                )
-                or "No text provider is available."
-            ),
-            "error_code": (
-                last.get(
-                    "error_code"
-                )
-                or "text_generation_failed"
-            ),
-            "provider": (
-                last.get(
-                    "provider"
-                )
-                or "revelaai"
-            ),
-            "providers_attempted": [
-                item.get(
-                    "provider"
-                )
-                for item in provider_errors
-            ],
-            "provider_errors": (
-                provider_errors
-            ),
+            "response": user_message[:1400],
+            "error": detail or "No text provider is available.",
+            "error_code": failure_code,
+            "provider": preferred.get("provider") or "revelaai",
+            "provider_status_code": failure_status,
+            "providers_attempted": [item.get("provider") for item in provider_errors],
+            "provider_errors": provider_errors,
             "session_id": session_id,
         }
 
