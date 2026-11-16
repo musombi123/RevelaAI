@@ -148,3 +148,29 @@ def test_embedded_image_validation_rejects_invalid_image_bytes():
             [{"image_base64": "not-base64", "mime_type": "image/png"}],
             allowed_placements={"header"},
         )
+
+
+def test_signed_file_route_supports_inline_preview_without_changing_default_download(monkeypatch, tmp_path):
+    from fastapi_routes.productivity import download_productivity_file
+
+    monkeypatch.setenv("REVELAAI_PRODUCTIVITY_DIR", str(tmp_path))
+    monkeypatch.setenv("REVELAAI_FILE_SIGNING_SECRET", "test-signing-secret-that-is-at-least-32-bytes")
+    result = create_word_document("inline-user", {
+        "title": "Preview Test",
+        "sections": [{"heading": "Summary", "paragraphs": ["Inline preview content."]}],
+    })
+    artifact = result["preview_file"]
+    parts = urlsplit(artifact["download_url"])
+    query = parse_qs(parts.query)
+    arguments = {
+        "file_id": artifact["file_id"],
+        "expires": int(query["expires"][0]),
+        "sig": query["sig"][0],
+    }
+
+    attachment = download_productivity_file(**arguments)
+    inline = download_productivity_file(**arguments, inline=True)
+
+    assert attachment.headers["content-disposition"].startswith("attachment;")
+    assert inline.headers["content-disposition"].startswith("inline;")
+    assert inline.media_type == "application/pdf"
