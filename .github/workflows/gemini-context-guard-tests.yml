@@ -12,6 +12,7 @@ on:
       - "fastapi_routes/research.py"
       - "fastapi_routes/workspace.py"
       - "services/document_service.py"
+      - "docs/CONTEXT_GUARDIAN_ARCHITECTURE.md"
       - "ai/gemini_tool_gateway.py"
       - "tests/test_context_resilience.py"
       - "tests/test_context_guardian.py"
