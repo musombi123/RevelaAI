@@ -38,8 +38,9 @@ jobs:
       - name: Import FastAPI and verify route registration
         run: |
           python - <<'PY'
-          from revela_platform.fastapi_app import app
+          from revela_platform.fastapi_app import app, revelaai_app
           paths = {getattr(route, "path", "") for route in app.routes}
+          native_paths = {getattr(route, "path", "") for route in revelaai_app.routes}
           required = {
               "/v1/platform/health",
               "/v1/billing/buy",
@@ -61,9 +62,11 @@ jobs:
               "/v1/auditor/reports/{report_id}/verify",
               "/api/rtb/dashboard",
           }
+          required.discard("/api/rtb/dashboard")
           missing = sorted(required - paths)
-          assert not missing, f"Required routes missing: {missing}"
-          print(f"FastAPI import and route smoke test passed ({len(required)} required routes).")
+          assert not missing, f"Required platform routes missing: {missing}"
+          assert "/api/rtb/dashboard" in native_paths, "Native RTB dashboard route is not mounted"
+          print(f"FastAPI import and route smoke test passed ({len(required)} platform routes plus RTB).")
           PY
       - name: Test Real-Time Brain autonomy, diagnostics, audit and scheduler contracts
         run: python -m pytest -q tests/test_rtb.py
