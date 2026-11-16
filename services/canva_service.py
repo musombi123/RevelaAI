@@ -233,7 +233,7 @@ def _api_error(response: requests.Response, code: str) -> CanvaIntegrationError:
 def _choose_import_file(owner_id: str, manifest: dict[str, Any]):
     from services.artifact_service import _file_metadata
     formats = manifest.get("format_files") or {}
-    for fmt in ("PDF", "PPTX", "DOCX", "XLSX", "PPT", "DOC", "XLS"):
+    for fmt in ("PPTX", "DOCX", "XLSX", "PDF", "PPT", "DOC", "XLS"):
         file_id = formats.get(fmt)
         if not file_id:
             continue
