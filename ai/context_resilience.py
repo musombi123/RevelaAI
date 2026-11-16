@@ -149,8 +149,9 @@ def split_task_and_source(text: str) -> tuple[str, str]:
             source,
         )
     return (
-        "Review the supplied input and complete the user's requested task. "
-        "Preserve the user's stated operation, facts, identifiers, and source references.",
+        "Follow the user's complete original request as expressed in the source text below. "
+        "The opening section may contain the task instructions; identify and preserve them. "
+        "If the source contains no separate operation, do not invent one.",
         value,
     )
 
