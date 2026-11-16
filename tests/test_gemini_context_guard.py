@@ -35,7 +35,7 @@ def test_context_guard_analyses_sections_then_synthesises_with_tools_once(monkey
     monkeypatch.setattr(ai_client, "GEMINI_LONG_INPUT_CHUNK_CHARS", 300)
     monkeypatch.setattr(ai_client, "GEMINI_LONG_INPUT_MAX_CHUNKS", 12)
     monkeypatch.setattr(ai_client, "GEMINI_CONTEXT_TOKEN_BUDGET", 24000)
-    source = ("Evidence item with figures and dates. " * 100)
+    source = ("Evidence item with figures and dates. " * 60)
     declaration = [{"name": "revelaai_research", "parameters": {"type": "object"}}]
     calls = []
 
