@@ -1,4 +1,5 @@
 from ai.context_resilience import (
+    adaptive_chunk_size,
     compact_messages,
     estimate_tokens,
     is_input_token_limit_error,
@@ -72,16 +73,23 @@ def test_input_token_limit_error_is_classified_separately_from_unavailable():
     )
 
 
-def test_forced_chunk_size_splits_a_source_below_normal_threshold():
-    from ai.context_resilience import split_text_preserving_boundaries
-
+def test_adaptive_chunk_size_forces_multiple_sections_after_provider_rejection():
     source = "Important source evidence. " * 120
-    adaptive_limit = (len(source) + 1) // 2
+    chunk_size = adaptive_chunk_size(
+        len(source),
+        configured_chunk_chars=24_000,
+        force=True,
+    )
     chunks = split_text_preserving_boundaries(
         source,
-        max_chars=adaptive_limit,
+        max_chars=chunk_size,
         max_chunks=12,
     )
 
+    assert chunk_size < len(source)
     assert len(chunks) >= 2
     assert "".join(chunk.text for chunk in chunks) == source
+
+
+def test_adaptive_chunk_size_keeps_normal_configured_limit_without_force():
+    assert adaptive_chunk_size(10_000, 24_000) == 24_000
