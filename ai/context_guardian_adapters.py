@@ -77,11 +77,26 @@ def prepare_programming_workload(
         ))
     if not sources:
         raise ValueError("At least one non-empty programming source file is required.")
-    return prepare_workload(WorkloadRequest(
+    plan = prepare_workload(WorkloadRequest(
         task=task, kind=WorkloadKind.PROGRAMMING, sources=sources,
         token_budget=token_budget, max_chunk_chars=max_chunk_chars,
         max_chunks=max_chunks,
     ))
+    # Guardian offsets are character offsets; enrich each code window with
+    # human-usable 1-based line bounds without changing source coordinates.
+    source_by_id = {source.source_id: source.content for source in sources}
+    units = []
+    for unit in plan.units:
+        item = dict(unit)
+        source_text = source_by_id.get(str(item.get("source_id") or ""), "")
+        start, end = int(item.get("start", 0)), int(item.get("end", 0))
+        metadata = dict(item.get("metadata") or {})
+        metadata["line_start"] = source_text.count("\\n", 0, start) + 1
+        metadata["line_end"] = source_text.count("\\n", 0, end) + (0 if end > start and source_text[end - 1:end] == "\\n" else 1)
+        item["metadata"] = metadata
+        units.append(item)
+    from dataclasses import replace
+    return replace(plan, units=tuple(units))
 
 
 def prepare_research_workload(
