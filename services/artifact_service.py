@@ -295,6 +295,7 @@ def register_image_asset(owner_id: str, asset: dict[str, Any], title: str) -> di
             "width": asset.get("width"),
             "height": asset.get("height"),
             "aspect_ratio": asset.get("aspect_ratio"),
+            "format_metadata": asset.get("format_metadata") if isinstance(asset.get("format_metadata"), dict) else {},
         }
         stored_files.append(_write_artifact(
             owner_id, path.read_bytes(), parsed_name, mime,
@@ -322,6 +323,8 @@ def register_image_asset(owner_id: str, asset: dict[str, Any], title: str) -> di
             "width": asset.get("width"),
             "height": asset.get("height"),
             "aspect_ratio": asset.get("aspect_ratio"),
+            "format_metadata": asset.get("format_metadata") if isinstance(asset.get("format_metadata"), dict) else {},
+            "size_label": (asset.get("format_metadata") or {}).get("size_label") if isinstance(asset.get("format_metadata"), dict) else None,
             "design_brief": brief,
         },
         primary_file_id=str(primary or ""),
