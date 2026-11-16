@@ -16,6 +16,7 @@ from ai.usect_zero_tools import select_tool_for_message
 from ai.core_mesh import core_mesh_operator_allowed
 from ai.gemini_tool_gateway import requires_automation_entitlement
 from ai.global_brain_adapter import build_global_context
+from ai.context_guardian import WorkloadKind, WorkloadRequest, prepare_workload
 from ai.hub_prompts import HUB_LABELS, get_identity_answer
 from revelai.core.agi_manifest import get_self_description_answer
 from services.ai_service import process_message
@@ -188,6 +189,38 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
     if preferences_context:
         context = context[-11:] + [preferences_context]
 
+    # Shared Context Guardian preparation for normal conversation workloads.
+    # Keep the actual user message separate from context history: process_message
+    # owns provider routing and Gemini's adaptive map/reduce fallback.
+    try:
+        guardian_plan = prepare_workload(WorkloadRequest(
+            task=message,
+            kind=WorkloadKind.CONVERSATION,
+            messages=context,
+            token_budget=int(os.getenv("REVELAAI_CHAT_CONTEXT_TOKEN_BUDGET", "24000")),
+            max_chunk_chars=int(os.getenv("REVELAAI_CONTEXT_CHUNK_CHARS", "24000")),
+            max_chunks=int(os.getenv("REVELAAI_CONTEXT_MAX_CHUNKS", "32")),
+            max_history_messages=10,
+        ))
+        prepared_context = list(guardian_plan.context_messages)
+        guardian_telemetry = {
+            "service": "context_guardian",
+            "kind": guardian_plan.kind,
+            "strategy": guardian_plan.strategy,
+            "estimated_tokens": guardian_plan.estimated_tokens,
+            "source_count": guardian_plan.original_source_count,
+            "unit_count": guardian_plan.total_chunks,
+            "warnings": list(guardian_plan.warnings),
+            "history_messages_kept": len(prepared_context),
+        }
+    except (TypeError, ValueError) as exc:
+        logger.warning("Context Guardian rejected chat context | error_type=%s", type(exc).__name__)
+        return JSONResponse({
+            "status": "error",
+            "code": "context_preparation_failed",
+            "message": "The conversation context could not be safely prepared. Reduce the supplied context and retry.",
+        }, status_code=413)
+
     result: dict[str, Any] = {}
     try:
         identity_reply = get_identity_answer(message, interaction.get("hub", "auto"))
@@ -200,7 +233,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
             "provider": "revelaai-hub-identity" if identity_reply else "revelaai-manifest",
             "model": "hub-identity-policy" if identity_reply else "agi-manifest-policy",
         } if direct_reply else process_message(
-            message=message, context=context[-12:], intent=intent,
+            message=message, context=prepared_context, intent=intent,
             session_id=session_id, user_id=user_id,
             allow_genesis_tools=allow_genesis_tools,
             allow_automation_tools=allow_automation_tools,
@@ -248,7 +281,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                     "capabilities": interaction["capabilities"],
                     "operator_tool": result.get("operator_tool"),
                     "tool_execution": result.get("tool_execution"),
-                    "context_processing": result.get("context_processing"),
+                    "context_processing": result.get("context_processing") or guardian_telemetry,
                 },
             })
         logger.warning("Provider pipeline returned no usable answer")
@@ -280,7 +313,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
         "code": failure_code,
         "message": failure_message,
         "provider_status_code": result.get("provider_status_code"),
-        "context_processing": result.get("context_processing"),
+        "context_processing": result.get("context_processing") or guardian_telemetry,
         "hub_requested": interaction.get("hubRequested", "auto"),
         "hub_used": interaction.get("hub", "general"),
     }, status_code=failure_status)
