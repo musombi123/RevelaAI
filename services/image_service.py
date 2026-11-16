@@ -184,7 +184,7 @@ def generate_image_asset(
                 background = generate_hf_image(prompt=background_prompt, aspect_ratio=ratio, width=width, height=height, seed=seed, has_text=False)
             except Exception as exc:
                 logger.warning("Design background unavailable; using local template background | error=%s", type(exc).__name__)
-        image = render_design(brief, background=background)
+        image = render_design(brief, background=background) if background is not None else render_design(brief)
         filenames = {}
         for extension in ("png", "jpg"):
             filename, _ = _save_image(image, extension)

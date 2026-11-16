@@ -36,6 +36,7 @@ from fastapi_routes.memory import router as memory_router
 from fastapi_routes.meta_engineer import router as meta_engineer_router
 from fastapi_routes.research import router as research_router
 from fastapi_routes.productivity import router as productivity_router
+from fastapi_routes.artifacts import router as artifacts_router
 from fastapi_routes.workspace import router as workspace_router
 from fastapi_routes.security_academy import router as security_academy_router
 from fastapi_routes.settings import router as settings_router
@@ -403,6 +404,7 @@ app.include_router(meta_engineer_router)
 app.include_router(chat_router)
 app.include_router(research_router)
 app.include_router(productivity_router)
+app.include_router(artifacts_router)
 app.include_router(workspace_router)
 app.include_router(settings_router)
 app.include_router(security_academy_router)

@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import logging
 import os
+from time import monotonic as monotonic_time
+import threading
+from collections import deque
 from datetime import datetime, time, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -30,12 +33,28 @@ from revela_platform.database import SessionLocal, UsageEvent, ProductivityToolC
 router = APIRouter(prefix="/api/productivity", tags=["Productivity"])
 LOG = logging.getLogger("revelaai.productivity")
 
+_DOWNLOAD_RATE_LOCK = threading.Lock()
+_DOWNLOAD_RATE_BUCKETS: dict[str, deque[float]] = {}
+
+
+def _rate_limit_signed_download(key: str, limit: int = 30) -> None:
+    now = monotonic_time()
+    with _DOWNLOAD_RATE_LOCK:
+        bucket = _DOWNLOAD_RATE_BUCKETS.setdefault(key, deque())
+        while bucket and now - bucket[0] > 60:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            raise HTTPException(status_code=429, detail={"code": "ARTIFACT_RATE_LIMITED", "message": "Too many downloads. Try again shortly."})
+        bucket.append(now)
+
 TOOL_CATALOG = [
     {"id":"research_global","label":"Deep Search","description":"Search global scientific, economic, government and news sources across regions and languages.","phase":1,"free":True,"plus":True},
     {"id":"spreadsheet","label":"Spreadsheets","description":"Create real XLSX workbooks with formulas, formatting, tables and CSV exports.","phase":1,"free":True,"plus":True},
     {"id":"word","label":"Word Documents","description":"Generate editable DOCX reports, proposals, letters and other structured documents.","phase":1,"free":True,"plus":True},
     {"id":"powerpoint","label":"PowerPoint","description":"Generate editable PPTX slide decks and PDF previews.","phase":1,"free":True,"plus":True},
     {"id":"workspace_execute","label":"Workspace Engine","description":"Execute authenticated document, source-code, image-design, image-editing, promotional and dataset-analysis tasks with signed artifact delivery.","phase":1,"free":True,"plus":True},
+    {"id":"artifact_upload","label":"Artifact Uploads","description":"Store user uploads in the private artifact workspace with signed exports.","phase":1,"free":True,"plus":True},
+    {"id":"image_generation","label":"Image Generation","description":"Create image, banner and logo assets with signed export delivery.","phase":1,"free":True,"plus":True},
     {"id":"sandbox_python","label":"Python Sandbox","description":"Run approved Python workloads in an isolated, no-network container.","phase":1,"free":True,"plus":True},
     {"id":"analytics","label":"Data Analytics","description":"Profile, clean, query and analyze CSV/XLSX/JSON data.","phase":2,"free":False,"plus":True},
     {"id":"accounting","label":"Accounting","description":"Double-entry accounting, financial statements, budgets and reconciliations.","phase":2,"free":False,"plus":True},
@@ -44,9 +63,9 @@ TOOL_CATALOG = [
     {"id":"robotics","label":"Robotics","description":"Kinematics, control design, URDF and safe robotics engineering.","phase":3,"free":False,"plus":True},
 ]
 
-FREE_CAPS = {"research_global":5,"spreadsheet":2,"word":1,"powerpoint":1,"sandbox_python":1,"workspace_execute":2}
-PLUS_CAPS = {"research_global":60,"spreadsheet":40,"word":20,"powerpoint":20,"sandbox_python":10,"workspace_execute":30}
-PRO_CAPS = {"research_global":250,"spreadsheet":150,"word":80,"powerpoint":80,"sandbox_python":60,"workspace_execute":100}
+FREE_CAPS = {"research_global":5,"spreadsheet":2,"word":1,"powerpoint":1,"sandbox_python":1,"workspace_execute":2,"artifact_upload":5,"image_generation":6}
+PLUS_CAPS = {"research_global":60,"spreadsheet":40,"word":20,"powerpoint":20,"sandbox_python":10,"workspace_execute":30,"artifact_upload":50,"image_generation":150}
+PRO_CAPS = {"research_global":250,"spreadsheet":150,"word":80,"powerpoint":80,"sandbox_python":60,"workspace_execute":100,"artifact_upload":200,"image_generation":500}
 
 
 def _identity(request: Request, payload: dict[str, Any] | None = None) -> tuple[str, str]:
@@ -384,14 +403,26 @@ def download_productivity_file(
     file_id: str,
     expires: int,
     sig: str,
+    request: Request = None,
     inline: bool = False,
 ):
+    client_host = request.client.host if request is not None and request.client else "direct-test"
+    _rate_limit_signed_download(f"{client_host}:{file_id}")
     try:
-        path,meta=read_signed_file(file_id,expires,sig)
+        path, meta = read_signed_file(file_id, expires, sig)
     except PermissionError as exc:
-        raise HTTPException(status_code=403,detail=str(exc)) from exc
-    except (FileNotFoundError,ValueError) as exc:
-        raise HTTPException(status_code=404,detail="File not found or expired.") from exc
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="File not found or expired.") from exc
+
+    # Signed links are intentionally usable without a browser Authorization header.
+    # Meta Engineer and Sci Defender still preflight every file delivery.
+    _safety("artifact_delivery", {
+        "operation": "download",
+        "artifact_id": meta.get("artifact_id"),
+        "filename": str(meta.get("filename") or "")[:180],
+        "mime_type": str(meta.get("mime_type") or "")[:100],
+    })
     return FileResponse(
         path,
         filename=meta["filename"],

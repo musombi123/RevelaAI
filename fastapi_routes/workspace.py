@@ -29,6 +29,7 @@ from services.productivity_service import (
 )
 from services.revenue_entitlements import check_entitlement
 from services.runtime_config import MAX_CONTENT_LENGTH
+from services.artifact_service import register_artifact, register_image_asset
 from services.workspace_engine import (
     analyze_dataset, edit_image, extract_code_block, markdown_to_sections,
     markdown_to_slides, parse_dataset, render_analysis_chart,
@@ -337,6 +338,96 @@ def _download_url(request: Request, artifact: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _absolute_artifact(request: Request, artifact: dict[str, Any]) -> dict[str, Any]:
+    result = dict(artifact)
+    url = str(result.get("download_url") or "")
+    if url.startswith("/"):
+        result["download_url"] = str(request.base_url).rstrip("/") + url
+    downloads = result.get("format_downloads")
+    if isinstance(downloads, dict):
+        result["format_downloads"] = {
+            key: (str(request.base_url).rstrip("/") + value if str(value).startswith("/") else value)
+            for key, value in downloads.items()
+        }
+    return result
+
+
+def _stored_file(value: Any) -> bool:
+    return isinstance(value, dict) and bool(re.fullmatch(r"[a-f0-9]{32}", str(value.get("file_id") or "")))
+
+
+def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, request: Request, body: WorkspaceExecuteInput) -> dict[str, Any]:
+    """Register files from existing generators; retain their established providers and renderers."""
+    def register(records: list[dict[str, Any]], artifact_type: str, title: str, preview: Any = None, primary: dict[str, Any] | None = None):
+        unique = []
+        seen = set()
+        for item in records:
+            if _stored_file(item) and item["file_id"] not in seen:
+                unique.append(item)
+                seen.add(item["file_id"])
+        if not unique:
+            return None
+        artifact = register_artifact(
+            user_id, unique, artifact_type=artifact_type,
+            title=str(body.title or title or "RevelaAI artifact")[:180],
+            preview=preview, primary_file_id=str((primary or unique[0]).get("file_id") or ""),
+        )
+        return _absolute_artifact(request, artifact)
+
+    if task == "image":
+        return result
+    if task == "document":
+        documents = result.get("documents")
+        if isinstance(documents, list) and len(documents) > 1 and all(_stored_file(item) for item in documents):
+            manifests = [register([item], "document", str(item.get("filename") or "RevelaAI document"), result.get("preview"), item) for item in documents]
+            manifests = [item for item in manifests if item]
+            if manifests:
+                result["artifact"] = manifests[0]
+                result["documents"] = manifests
+                result["additional_files"] = manifests[1:]
+            return result
+        primary = result.get("artifact")
+        records = [primary] if _stored_file(primary) else []
+        extras = result.get("additional_files")
+        if isinstance(extras, list):
+            records.extend(item for item in extras if _stored_file(item))
+        preview_file = result.get("preview_file")
+        if _stored_file(preview_file):
+            records.append(preview_file)
+        if records:
+            manifest = register(records, "document", str(body.title or (primary or {}).get("filename") or "RevelaAI document"), result.get("preview"), primary if _stored_file(primary) else records[0])
+            if manifest:
+                result["artifact"] = manifest
+                result["format_downloads"] = manifest.get("format_downloads", {})
+        return result
+    if task in {"image_edit", "code", "ui_design"}:
+        primary = result.get("artifact")
+        if _stored_file(primary):
+            kind = "image" if task == "image_edit" else "other"
+            manifest = register([primary], kind, str(body.title or primary.get("filename") or "RevelaAI file"), primary.get("preview"), primary)
+            if manifest:
+                result["artifact"] = manifest
+        return result
+    if task == "analytics":
+        for field, kind in (("workbook", "spreadsheet"), ("chart", "image")):
+            item = result.get(field)
+            if _stored_file(item):
+                manifest = register([item], kind, str(body.title or item.get("filename") or "RevelaAI analysis"), item.get("preview"), item)
+                if manifest:
+                    result[field] = manifest
+        return result
+    if task == "promotion":
+        document = result.get("document")
+        preview_file = result.get("document_preview")
+        records = [item for item in (document, preview_file) if _stored_file(item)]
+        if records:
+            manifest = register(records, "document", str(body.title or "RevelaAI campaign"), result.get("campaign"), document if _stored_file(document) else records[0])
+            if manifest:
+                result["document"] = manifest
+                result["document_preview"] = manifest.get("format_downloads", {}).get("PDF")
+        return result
+    return result
+
 def _image_entitlement(request: Request):
     _details, error = check_entitlement(
         request.headers.get("Authorization", ""),
@@ -590,10 +681,13 @@ def _analytics_task(body: WorkspaceExecuteInput, user_id: str, request: Request)
                              "source_rows_analyzed": analysis["row_count"]}}
 
 
-def _image_task(body: WorkspaceExecuteInput, request: Request, *, promotion: dict[str, Any] | None = None) -> dict[str, Any]:
+def _image_task(body: WorkspaceExecuteInput, user_id: str, request: Request, *, promotion: dict[str, Any] | None = None) -> dict[str, Any]:
     error = _image_entitlement(request)
     if error is not None:
         raise HTTPException(status_code=402, detail="Image generation is not enabled for this account.")
+    tier = _plan_tier(_entitlement(request))
+    _enforce_limit(user_id, "image_generation", tier, _request_timezone(request))
+    started = time.monotonic()
     options = parse_image_options(body.image_options)
     prompt = body.prompt
     if promotion:
@@ -611,9 +705,14 @@ def _image_task(body: WorkspaceExecuteInput, request: Request, *, promotion: dic
     asset = generate_image_asset(
         prompt, image_options=options, request_base_url=str(request.base_url).rstrip("/"),
     )
+    artifact = _absolute_artifact(request, register_image_asset(
+        user_id, asset, str(body.title or body.prompt or "RevelaAI image")[:180],
+    ))
+    _record(user_id, "image_generation", request.headers.get("X-Country", "GLOBAL"), started, True)
     return {
         "task": "promotion" if promotion else "image",
-        "image": {"url": asset["image_url"], "format": asset["asset_type"],
+        "artifact": artifact,
+        "image": {"url": artifact.get("download_url"), "format": asset["asset_type"],
                   "width": asset["width"], "height": asset["height"],
                   "aspect_ratio": asset["aspect_ratio"]},
         "downloads": asset.get("downloads", {}),
@@ -627,6 +726,9 @@ def _image_edit_task(body: WorkspaceExecuteInput, user_id: str, request: Request
     error = _image_entitlement(request)
     if error is not None:
         raise HTTPException(status_code=402, detail="Image editing is not enabled for this account.")
+    tier = _plan_tier(_entitlement(request))
+    _enforce_limit(user_id, "image_generation", tier, _request_timezone(request))
+    started = time.monotonic()
     if not body.image_base64:
         raise HTTPException(status_code=422, detail="Image editing requires image_base64.")
     if not body.operations:
@@ -637,6 +739,7 @@ def _image_edit_task(body: WorkspaceExecuteInput, user_id: str, request: Request
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     artifact = _write_artifact(user_id, content, "RevelaAI-edited-image.png", "image/png",
                                preview={"type": "image", "width": width, "height": height})
+    _record(user_id, "image_generation", request.headers.get("X-Country", "GLOBAL"), started, True)
     return {"task": "image_edit", "artifact": _download_url(request, artifact),
             "image": {"width": width, "height": height, "format": "png"},
             "verification": {"image_decoded": True, "operations_applied": len(body.operations),
@@ -663,7 +766,7 @@ def _promotion_task(body: WorkspaceExecuteInput, user_id: str, request: Request)
     hashtags = campaign.get("hashtags")
     campaign["hashtags"] = [str(tag)[:80] for tag in hashtags[:20] if str(tag).strip()] if isinstance(hashtags, list) else []
     title = _safe_title(body, "RevelaCode Campaign")
-    poster = _image_task(body, request, promotion=campaign)
+    poster = _image_task(body, user_id, request, promotion=campaign)
     sections = [
         {"heading": "Campaign Strategy", "paragraphs": [
             "Campaign: " + str(campaign.get("campaign_name") or title),
@@ -780,13 +883,14 @@ def execute_workspace(body: WorkspaceExecuteInput, request: Request):
         elif task == "analytics":
             result = _analytics_task(body, user_id, request)
         elif task == "image":
-            result = _image_task(body, request)
+            result = _image_task(body, user_id, request)
         elif task == "image_edit":
             result = _image_edit_task(body, user_id, request)
         elif task == "promotion":
             result = _promotion_task(body, user_id, request)
         else:
             raise HTTPException(status_code=422, detail="Unsupported workspace task.")
+        result = _register_workspace_output(task, result, user_id, request, body)
         success = True
         result.update({"status": "success", "safety": safety, "tier": tier})
         return result
