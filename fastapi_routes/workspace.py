@@ -204,7 +204,7 @@ def _is_official_document(body: WorkspaceExecuteInput) -> bool:
 
 def _official_document_payload(body: WorkspaceExecuteInput, title: str) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
     """Generate a formal document structure while preserving supplied facts and particulars."""
-    generated, provider = _model_text(
+    generated, provider = _guardian_model_text(
         body.prompt
         + "\n\nCreate a complete professional official document. Return strict JSON only with "
         "keys: title, official_metadata, sections. official_metadata must be an object with "
@@ -218,7 +218,9 @@ def _official_document_payload(body: WorkspaceExecuteInput, title: str) -> tuple
         "professional closing. Do not invent names, titles, addresses, reference numbers, dates, "
         "facts, figures, institutional affiliations or signatures. Put an empty string or empty "
         "array in any field not supplied or safely inferable from the user's brief. Keep the "
-        "recipient and signatory blank when unknown. Do not add placeholder names."
+        "recipient and signatory blank when unknown. Do not add placeholder names.",
+        source_id="workspace-official-document", source_content=body.prompt,
+        source_kind="document", filename="official-document-brief.txt",
     )
     payload = extract_json(generated)
     if not isinstance(payload, dict) or not isinstance(payload.get("sections"), list) or not payload["sections"]:
@@ -239,7 +241,7 @@ def _multiple_document_payload(
     body: WorkspaceExecuteInput, fallback_title: str, count: int,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Ask the configured model for exactly N independent, structured documents."""
-    generated, provider = _model_text(
+    generated, provider = _guardian_model_text(
         body.prompt
         + f"\n\nThe user explicitly requested exactly {count} separate PDF documents. "
         + "Return strict JSON only with one top-level key named documents. "
@@ -256,7 +258,9 @@ def _multiple_document_payload(
         + "Leave unknown official_metadata fields empty and do not add placeholder names. "
         + "official_metadata keys: document_type, organization, organization_address, date, "
         + "reference, recipient, recipient_organization, recipient_address, sender, subject, "
-        + "salutation, closing, signatory, signatory_title, cc, enclosures."
+        + "salutation, closing, signatory, signatory_title, cc, enclosures.",
+        source_id="workspace-multiple-documents", source_content=body.prompt,
+        source_kind="document", filename="multiple-document-brief.txt",
     )
     payload = extract_json(generated)
     documents = payload.get("documents") if isinstance(payload, dict) else None
@@ -322,7 +326,10 @@ def _document_task(body: WorkspaceExecuteInput, user_id: str, request: Request) 
     if body.format == "markdown":
         if body.embedded_images:
             raise HTTPException(status_code=422, detail="Embedded images are supported in Word, PDF and PowerPoint files, not Markdown exports.")
-        generated, provider = _model_text(body.prompt)
+        generated, provider = _guardian_model_text(
+            body.prompt, source_id="workspace-markdown", source_content=body.prompt,
+            source_kind="document", filename="workspace-markdown.txt",
+        )
         artifact = _write_artifact(
             user_id, generated.encode("utf-8"), re.sub(r"[^A-Za-z0-9._-]+", "-", title)[:70] + ".md",
             "text/markdown", preview={"type": "markdown", "characters": len(generated)},
@@ -470,10 +477,12 @@ def _document_task(body: WorkspaceExecuteInput, user_id: str, request: Request) 
             return {"task": "document", "format": body.format, "artifact": _download_url(request, result),
                     "analysis": {k: v for k, v in analysis.items() if k != "workbook_payload"},
                     "verification": {"file_created": True, "source_executed": False}}
-        generated, provider = _model_text(
+        generated, provider = _guardian_model_text(
             body.prompt + "\n\nReturn valid JSON only with keys title and sheets. sheets must be an array "
             "of objects containing name, headers (array), and rows (array of arrays). Use real formulas "
-            "only when their inputs are present. Do not fabricate source data."
+            "only when their inputs are present. Do not fabricate source data.",
+            source_id="workspace-spreadsheet", source_content=body.prompt,
+            source_kind="document", filename="workspace-spreadsheet-brief.txt",
         )
         data = extract_json(generated)
         if not isinstance(data, dict) or not isinstance(data.get("sheets"), list) or not data["sheets"] or not isinstance(data["sheets"][0], dict):
