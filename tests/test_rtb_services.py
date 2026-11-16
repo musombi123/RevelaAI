@@ -52,6 +52,30 @@ def test_root_backend_probe_accepts_actual_ok_contract_and_hides_payload(monkeyp
     assert "backend.example" not in str(result)
 
 
+
+def test_root_backend_probe_flags_disconnected_mongo(monkeypatch):
+    monkeypatch.setenv("REVELACODE_BACKEND_URL", "https://backend.example")
+    monkeypatch.setattr(
+        rtb_services.socket, "getaddrinfo",
+        lambda *args, **kwargs: [(None, None, None, None, ("8.8.8.8", 443))],
+    )
+
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self, size): return b'{"ok":true,"mongo_connected":false}'
+
+    monkeypatch.setattr(
+        rtb_services, "build_opener",
+        lambda *args: SimpleNamespace(open=lambda request, timeout: Response()),
+    )
+    result = rtb_services._probe_backend()
+    assert result["status"] == "degraded"
+    assert result["evidence"] == "backend_database_unavailable"
+
+
+
 def test_hub_probe_requires_expected_hub_identity(monkeypatch):
     class Response:
         status = 200
