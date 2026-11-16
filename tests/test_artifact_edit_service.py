@@ -1,0 +1,150 @@
+import json
+import pytest
+
+from services import artifact_edit_service, artifact_service, productivity_service
+
+
+def _store(monkeypatch, tmp_path):
+    monkeypatch.setattr(productivity_service, "storage_root", lambda: tmp_path)
+    monkeypatch.setattr(artifact_service, "storage_root", lambda: tmp_path)
+    monkeypatch.setattr(productivity_service, "_signing_key", lambda: b"x" * 48)
+    monkeypatch.setattr(artifact_service, "_signing_key", lambda: b"x" * 48)
+
+
+def _document_artifact(owner="edit-user"):
+    stored = productivity_service._write_artifact(
+        owner, b"%PDF-1.7 original", "original.pdf", "application/pdf",
+    )
+    source = {
+        "kind": "document",
+        "payload": {
+            "title": "Editable report",
+            "sections": [{"heading": "Introduction", "paragraphs": ["Original paragraph"]}],
+            "document_style": "standard",
+            "official_metadata": {},
+        },
+    }
+    return artifact_service.register_artifact(
+        owner, [stored], artifact_type="document", title="Editable report",
+        preview={"type": "document", "images_embedded": 0, "editable_source": source, "source_complete": True},
+        primary_file_id=stored["file_id"],
+    )
+
+
+def test_canva_editing_blocks_ai_and_return_sets_review_prompt(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    artifact = _document_artifact()
+    opened = artifact_edit_service.transition_artifact_editor("edit-user", artifact["id"], "user_opened")
+    assert opened["edit_state"] == "user_editing"
+
+    with pytest.raises(artifact_edit_service.ArtifactEditError) as error:
+        artifact_edit_service.propose_artifact_edit(
+            "edit-user", artifact["id"], "Change the introduction paragraph",
+        )
+    assert error.value.code == "USER_EDITING_ACTIVE"
+
+    returned = artifact_edit_service.transition_artifact_editor("edit-user", artifact["id"], "returned")
+    assert returned["edit_state"] == "idle"
+    assert returned["review_due"] is True
+
+
+def test_proposal_requires_exact_before_value_and_explicit_confirm(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    artifact = _document_artifact()
+    monkeypatch.setattr(artifact_edit_service, "ask_hf", lambda *args, **kwargs: {
+        "success": True,
+        "response": json.dumps({
+            "field_path": "sections[0].paragraphs[0]",
+            "before": "Original paragraph",
+            "after": "Improved paragraph",
+            "rationale": "Clarifies the opening sentence.",
+            "guide": "Select the introduction paragraph and replace it with the revised sentence.",
+        }),
+    })
+
+    proposed = artifact_edit_service.propose_artifact_edit(
+        "edit-user", artifact["id"], "Improve the introduction paragraph", mode="guide_me",
+    )
+    assert proposed["requires_confirmation"] is True
+    assert proposed["artifact"]["edit_state"] == "ai_editing"
+    assert proposed["proposal"]["before"] == "Original paragraph"
+    assert proposed["proposal"]["after"] == "Improved paragraph"
+    assert proposed["proposal"]["guide"]
+
+    current = artifact_service.get_artifact("edit-user", artifact["id"])
+    with pytest.raises(artifact_edit_service.ArtifactEditError):
+        artifact_edit_service.confirm_artifact_edit(
+            "edit-user", artifact["id"], proposed["proposal"]["proposal_id"],
+            expected_version=current["version"] + 1,
+        )
+
+    confirmed = artifact_edit_service.confirm_artifact_edit(
+        "edit-user", artifact["id"], proposed["proposal"]["proposal_id"],
+        expected_version=current["version"],
+    )
+    assert confirmed["version"] == 2
+    assert confirmed["edit_state"] == "idle"
+    assert "DOCX" in confirmed["formats"]
+    manifest = artifact_service._load_manifest("edit-user", artifact["id"])
+    new_source = manifest["preview"]["editable_source"]["payload"]
+    assert new_source["sections"][0]["paragraphs"][0] == "Improved paragraph"
+    old_snapshot = manifest["history"][0]
+    assert old_snapshot["version"] == 1
+    assert old_snapshot["format_files"]["PDF"] != manifest["format_files"]["PDF"]
+
+
+def test_undo_redo_restore_immutable_export_sets(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    artifact = _document_artifact()
+    first_manifest = artifact_service._load_manifest("edit-user", artifact["id"])
+    first_files = dict(first_manifest["format_files"])
+
+    generated = productivity_service.create_word_document("edit-user", {
+        "title": "Editable report",
+        "sections": [{"heading": "Introduction", "paragraphs": ["Version two paragraph"]}],
+    })
+    second = artifact_service.register_artifact_version(
+        "edit-user", artifact["id"], generated["files"],
+        preview=generated["preview"], primary_file_id=generated["primary"]["file_id"],
+    )
+    assert second["version"] == 2
+
+    undone = artifact_edit_service.transition_artifact_editor("edit-user", artifact["id"], "undo")
+    assert undone["version"] == 1
+    assert artifact_service._load_manifest("edit-user", artifact["id"])["format_files"] == first_files
+
+    redone = artifact_edit_service.transition_artifact_editor("edit-user", artifact["id"], "redo")
+    assert redone["version"] == 2
+    assert redone["can_undo"] is True
+
+
+def test_user_takeover_cancels_pending_ai_proposal(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    artifact = _document_artifact()
+    proposed = artifact_edit_service.store_artifact_edit_proposal(
+        "edit-user", artifact["id"],
+        {
+            "base_version": 1,
+            "field_path": "sections[0].paragraphs[0]",
+            "before": "Original paragraph",
+            "after": "AI proposal",
+        },
+        mode="do_it_for_me",
+    )
+    assert proposed["edit_state"] == "ai_editing"
+
+    opened = artifact_edit_service.transition_artifact_editor("edit-user", artifact["id"], "user_opened")
+    assert opened["edit_state"] == "user_editing"
+    assert opened["pending_edit"] is None
+
+
+def test_artifact_without_source_fails_safely(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    stored = productivity_service._write_artifact("edit-user", b"hello", "code.py", "text/x-python")
+    artifact = artifact_service.register_artifact(
+        "edit-user", [stored], artifact_type="other", title="Code file",
+        preview={"type": "code", "characters": 5},
+    )
+    with pytest.raises(artifact_edit_service.ArtifactEditError) as error:
+        artifact_edit_service.propose_artifact_edit("edit-user", artifact["id"], "Rename the function")
+    assert error.value.code == "ARTIFACT_SOURCE_NOT_EDITABLE"

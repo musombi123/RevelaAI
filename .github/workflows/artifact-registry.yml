@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - "services/artifact_service.py"
+      - "services/artifact_edit_service.py"
       - "fastapi_routes/artifacts.py"
       - "fastapi_routes/productivity.py"
       - "fastapi_routes/workspace.py"
       - "services/productivity_guard.py"
       - "asgi.py"
       - "tests/test_artifact_service.py"
+      - "tests/test_artifact_edit_service.py"
       - ".github/workflows/artifact-registry.yml"
   workflow_dispatch:
 
@@ -32,8 +34,8 @@ jobs:
       - name: Install backend dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
       - name: Compile artifact and workspace modules
-        run: python -m py_compile asgi.py services/artifact_service.py services/productivity_service.py services/productivity_guard.py fastapi_routes/artifacts.py fastapi_routes/productivity.py fastapi_routes/workspace.py tests/test_artifact_service.py
+        run: python -m py_compile asgi.py services/artifact_service.py services/artifact_edit_service.py services/productivity_service.py services/productivity_guard.py fastapi_routes/artifacts.py fastapi_routes/productivity.py fastapi_routes/workspace.py tests/test_artifact_service.py tests/test_artifact_edit_service.py
       - name: Run artifact and adjacent regression tests
         env:
           PYTHONPATH: ${{ github.workspace }}
-        run: pytest -q tests/test_artifact_service.py tests/test_workspace_documents.py tests/test_design_studio.py tests/test_productivity_exports.py tests/test_image_service_design_exports.py
+        run: pytest -q tests/test_artifact_service.py tests/test_artifact_edit_service.py tests/test_workspace_documents.py tests/test_design_studio.py tests/test_productivity_exports.py tests/test_image_service_design_exports.py

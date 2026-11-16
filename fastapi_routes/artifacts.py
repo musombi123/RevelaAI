@@ -10,6 +10,8 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
+
+from pydantic import BaseModel, Field
 from zipfile import BadZipFile, ZipFile
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
@@ -258,6 +260,92 @@ def _artifact_type(extension: str) -> str:
     if extension in {".pdf", ".docx", ".csv", ".txt", ".md"}:
         return "document"
     return "other"
+
+
+
+
+
+class ArtifactEditInput(BaseModel):
+    action: str = Field(pattern="^(user_opened|returned|help|propose|confirm|cancel|undo|redo|mode)$")
+    instruction: str = Field(default="", max_length=2400)
+    mode: str = Field(default="do_it_for_me", pattern="^(guide_me|do_it_for_me)$")
+    proposal_id: str = Field(default="", max_length=64)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+@router.post("/{artifact_id}/edit")
+def edit_artifact(artifact_id: str, body: ArtifactEditInput, request: Request):
+    """Track editor ownership, propose one AI change, confirm, undo or redo."""
+    from services.artifact_edit_service import (
+        ArtifactEditError, confirm_artifact_edit, propose_artifact_edit,
+        transition_artifact_editor,
+    )
+
+    _object_id, user_id = _identity(request, body.model_dump())
+    user_key = hashlib.sha256(user_id.encode()).hexdigest()
+    _rate_limit("edit:" + user_key, 30)
+    safety = _safety("artifact_edit", {
+        "operation": body.action,
+        "artifact_id": artifact_id,
+        "instruction": body.instruction[:2400],
+        "mode": body.mode,
+        "proposal_id_present": bool(body.proposal_id),
+        "expected_version": body.expected_version,
+    })
+
+    try:
+        if body.action == "propose":
+            result = propose_artifact_edit(
+                user_id, artifact_id, body.instruction, mode=body.mode,
+            )
+            return {
+                "status": "success",
+                **result,
+                "safety": safety,
+            }
+
+        if body.action == "confirm":
+            if not body.proposal_id or body.expected_version is None:
+                raise HTTPException(status_code=422, detail="Confirming an AI edit requires proposal_id and expected_version.")
+            artifact = confirm_artifact_edit(
+                user_id, artifact_id, body.proposal_id,
+                expected_version=body.expected_version,
+            )
+            return {
+                "status": "success",
+                "artifact": artifact,
+                "message": "One confirmed change has been applied as a new version. Next?",
+                "safety": safety,
+            }
+
+        artifact = transition_artifact_editor(
+            user_id, artifact_id, body.action, mode=body.mode,
+        )
+        return {
+            "status": "success",
+            "artifact": artifact,
+            "message": (
+                "Want me to review what you changed?"
+                if body.action == "returned"
+                else "Need help? Describe the step you want explained."
+                if body.action == "help"
+                else "Version restored."
+                if body.action in {"undo", "redo"}
+                else None
+            ),
+            "safety": safety,
+        }
+    except ArtifactEditError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail={"code": "ARTIFACT_EDIT_LOCKED", "message": str(exc)}) from exc
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail={"code": "ARTIFACT_EDIT_CONFLICT", "message": str(exc)}) from exc
 
 
 @router.get("")
