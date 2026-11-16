@@ -1767,13 +1767,23 @@ def _process_gemini_long_input(
     session_id: str | None,
     context: list[dict[str, Any]] | None,
     function_declarations: list[dict[str, Any]] | None,
+    force_chunking: bool = False,
 ) -> dict[str, Any]:
     """Map long source material into bounded analyses, then synthesise one answer."""
     task, source_text = split_task_and_source(text)
+    # When Gemini rejects the combined request, a source may need chunking even
+    # when it is below the normal character threshold. Aim for at least two
+    # pieces while respecting the configured upper bound.
+    adaptive_chunk_chars = GEMINI_LONG_INPUT_CHUNK_CHARS
+    if force_chunking and len(source_text) > 1:
+        adaptive_chunk_chars = min(
+            GEMINI_LONG_INPUT_CHUNK_CHARS,
+            max(256, (len(source_text) + 1) // 2),
+        )
     try:
         chunks = split_text_preserving_boundaries(
             source_text,
-            max_chars=GEMINI_LONG_INPUT_CHUNK_CHARS,
+            max_chars=adaptive_chunk_chars,
             max_chunks=GEMINI_LONG_INPUT_MAX_CHUNKS,
         )
     except ValueError as exc:
@@ -2048,7 +2058,7 @@ def _ask_gemini_text(
                 ):
                     if (
                         _allow_long_input
-                        and len(normalized_text) > GEMINI_LONG_INPUT_CHUNK_CHARS
+                        and len(normalized_text) > 2000
                     ):
                         return _process_gemini_long_input(
                             text=normalized_text,
@@ -2056,6 +2066,7 @@ def _ask_gemini_text(
                             session_id=session_id,
                             context=context,
                             function_declarations=function_declarations,
+                            force_chunking=True,
                         )
                     raise AIClientError(
                         (
