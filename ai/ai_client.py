@@ -1276,11 +1276,15 @@ def _extract_gemini_response(
     ).strip()
 
     if not result:
-
+        truncated = finish_reason == "MAX_TOKENS"
         raise AIClientError(
-            "Gemini returned an empty response.",
+            (
+                "Gemini exhausted the output-token budget before returning usable text."
+                if truncated
+                else "Gemini returned an empty response."
+            ),
             provider="gemini",
-            error_code="gemini_empty_text",
+            error_code="gemini_output_truncated_empty" if truncated else "gemini_empty_text",
         )
 
     return result
