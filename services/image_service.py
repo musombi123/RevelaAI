@@ -303,7 +303,7 @@ def generate_image_asset(
         downloads = _asset_urls(str(request_base_url or os.getenv("REVELAAI_PUBLIC_BASE_URL", "http://localhost")), filenames)
 
     base_url = str(request_base_url or os.getenv("REVELAAI_PUBLIC_BASE_URL", "http://localhost")).rstrip("/")
-    image_url = f"{base_url}/ai/images/{svg_name or filenames.get('png') or filenames.get('svg')}"
+    image_url = f"{base_url}/ai/images/{filenames.get('png') or svg_name or filenames.get('svg')}"
     if not downloads and filenames:
         downloads = _asset_urls(base_url, filenames)
     return {
