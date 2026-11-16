@@ -107,6 +107,28 @@ class UserPreferenceRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class CanvaConnectionRecord(Base):
+    """Per-RevelaAI-user Canva OAuth credentials encrypted at rest."""
+    __tablename__ = "revela_canva_connections"
+    user_id: Mapped[str] = mapped_column(String(160), primary_key=True)
+    access_token_encrypted: Mapped[bytes] = mapped_column(LargeBinary)
+    refresh_token_encrypted: Mapped[bytes] = mapped_column(LargeBinary)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class CanvaOAuthStateRecord(Base):
+    """Single-use PKCE state; the verifier is encrypted and expires after ten minutes."""
+    __tablename__ = "revela_canva_oauth_states"
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(160), index=True)
+    code_verifier_encrypted: Mapped[bytes] = mapped_column(LargeBinary)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class CheckoutIntent(Base):
     __tablename__ = "revela_checkout_intents"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
