@@ -10,6 +10,7 @@ def _store(monkeypatch, tmp_path):
     monkeypatch.setattr(productivity_service, "storage_root", lambda: tmp_path)
     monkeypatch.setattr(artifact_service, "storage_root", lambda: tmp_path)
     monkeypatch.setattr(productivity_service, "_signing_key", lambda: b"x" * 48)
+    monkeypatch.setattr(artifact_service, "_signing_key", lambda: b"x" * 48)
 
 
 def test_register_artifact_returns_24_hour_signed_exports_and_preview(tmp_path, monkeypatch):
@@ -28,6 +29,7 @@ def test_register_artifact_returns_24_hour_signed_exports_and_preview(tmp_path, 
     assert artifact["title"] == "A brief"
     assert artifact["formats"] == ["PDF"]
     assert artifact["download_url"].startswith("/api/productivity/files/")
+    assert artifact["preview_url"].endswith("&inline=true")
     assert artifact["version"] == 1
     assert artifact["edit_state"] == "idle"
     assert artifact["canva_design_id"] is None
