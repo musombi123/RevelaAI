@@ -70,3 +70,18 @@ def test_input_token_limit_error_is_classified_separately_from_unavailable():
         error_code="UNAVAILABLE",
         message="The upstream service is temporarily unavailable.",
     )
+
+
+def test_forced_chunk_size_splits_a_source_below_normal_threshold():
+    from ai.context_resilience import split_text_preserving_boundaries
+
+    source = "Important source evidence. " * 120
+    adaptive_limit = (len(source) + 1) // 2
+    chunks = split_text_preserving_boundaries(
+        source,
+        max_chars=adaptive_limit,
+        max_chunks=12,
+    )
+
+    assert len(chunks) >= 2
+    assert "".join(chunk.text for chunk in chunks) == source
