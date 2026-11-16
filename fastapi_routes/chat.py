@@ -261,9 +261,12 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
         result.get("response")
         or "RevelaAI's configured text model did not return a usable answer. Please try again shortly."
     )[:1600]
+    provider_status = result.get("provider_status_code")
     failure_status = (
         413
         if failure_code in {"gemini_input_too_large", "gemini_context_chunk_limit", "chat_input_too_large"}
+        else 429
+        if provider_status == 429
         else 502
         if failure_code in {"gemini_output_incomplete", "gemini_output_truncated_empty"}
         else 503
