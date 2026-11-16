@@ -17,6 +17,7 @@ from revelai.core.rtb import (
     record_cycle,
     run_diagnostics,
 )
+from revelai.core.rtb_services import service_health_snapshot
 
 router = APIRouter(prefix="/api/rtb", tags=["Revela RTB"])
 
@@ -70,6 +71,7 @@ async def rtb_dashboard(request: Request):
     enabled = os.getenv("REVELAAI_RTB_ENABLED", "true").strip().lower() in {
         "1", "true", "yes", "on"
     }
+    services = await run_in_threadpool(service_health_snapshot)
     return {
         "status": "ok",
         "service": "revela-rtb",
@@ -77,8 +79,20 @@ async def rtb_dashboard(request: Request):
         "brain": "real_time_brain",
         "policy": autonomy_policy(),
         "capabilities": capability_inventory(),
+        "services": services,
         "last_known_cycles": await run_in_threadpool(recent_events, 10),
         "identity_scope": "authenticated_platform_session",
+    }
+
+
+@router.get("/services")
+async def rtb_services(request: Request):
+    user_id, error = await _identity(request, operator=True)
+    if error:
+        return error
+    return {
+        "status": "ok",
+        "services": await run_in_threadpool(service_health_snapshot),
     }
 
 
@@ -95,6 +109,20 @@ async def rtb_run_diagnostics(request: Request):
             status_code=503,
         )
     cycle = await run_in_threadpool(run_diagnostics)
+    services = await run_in_threadpool(service_health_snapshot)
+    cycle["ecosystem"] = services
+    cycle["external_network_calls"] = any(
+        item.get("id") == "revelacode_backend"
+        and item.get("status") not in {"not_configured", "blocked"}
+        for item in services.get("services", [])
+    )
+    if services.get("status") == "degraded":
+        cycle["status"] = "warning"
+        cycle["findings"].append({
+            "check_id": "ecosystem_services",
+            "severity": "warning",
+            "summary": "One or more configured first-party services did not pass their health check.",
+        })
     try:
         audit = await run_in_threadpool(record_cycle, cycle, user_id)
     except Exception:
