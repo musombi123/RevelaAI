@@ -603,7 +603,7 @@ def move_artifact_history(owner_id: str, artifact_id: str, direction: str) -> di
         "canva_status": "not_connected",
         "canva_error": None,
         "updated_at": datetime.now(timezone.utc).isoformat(),
-        "download_expires_at": int(time.time()) + 86400,
+        "download_expires_at": renewed_expiry,
     })
     _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
     try:
