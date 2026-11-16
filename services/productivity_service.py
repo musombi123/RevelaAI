@@ -54,6 +54,17 @@ def _safe_name(value: str, suffix: str) -> str:
     return name + suffix
 
 
+def _editable_source(kind: str, payload: dict[str, Any], max_bytes: int = 400_000) -> dict[str, Any] | None:
+    """Retain bounded structured source for safe, versioned edits; oversized inputs stay downloadable but read-only."""
+    try:
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
+    except (TypeError, ValueError):
+        return None
+    if len(encoded.encode("utf-8")) > max_bytes:
+        return None
+    return {"kind": str(kind), "payload": payload}
+
+
 def _write_artifact(owner_id: str, content: bytes, filename: str, mime: str,
                     *, preview: Any = None, retention_seconds: int = 86400) -> dict[str, Any]:
     if not owner_id or len(owner_id) > 160:
@@ -445,7 +456,7 @@ def create_spreadsheet(owner_id: str, payload: dict[str, Any]) -> dict[str, Any]
         previews.append({"sheet":name,"rows":data_preview,"truncated":ws.max_row>30 or ws.max_column>12})
     from io import BytesIO
     stream=BytesIO(); wb.save(stream)
-    artifact=_write_artifact(owner_id,stream.getvalue(),_safe_name(title,".xlsx"),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",preview={"type":"table","sheets":previews},retention_seconds=86400)
+    artifact=_write_artifact(owner_id,stream.getvalue(),_safe_name(title,".xlsx"),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",preview={"type":"table","sheets":previews,"editable_source":_editable_source("spreadsheet",{"title":title,"sheets":sheets})},retention_seconds=86400)
     artifact["kind"]="spreadsheet"
     return artifact
 
@@ -468,6 +479,19 @@ def create_pdf_document(owner_id: str, payload: dict[str, Any]) -> dict[str, Any
         official_metadata=({**metadata, "_official_document": True} if official else None),
     )
     artifact["kind"] = "pdf"
+    artifact["preview"] = {
+        "type": "document",
+        "title": title,
+        "sections": blocks[:80],
+        "images_embedded": len(images),
+        "document_style": "official" if official else "standard",
+        "official_metadata": metadata,
+        "editable_source": _editable_source("document", {
+            "title": title, "sections": blocks, "document_style": "official" if official else "standard",
+            "official_metadata": metadata,
+        }) if not images else None,
+        "source_complete": not images and _editable_source("document", {"title": title, "sections": blocks, "document_style": "official" if official else "standard", "official_metadata": metadata}) is not None,
+    }
     return artifact
 
 
@@ -550,9 +574,17 @@ def create_word_document(owner_id: str, payload: dict[str, Any]) -> dict[str, An
         retention_seconds=86400,
     )
     pdf = _preview_pdf(owner_id, title, blocks, "document", images=images, official_metadata=({**metadata, "_official_document": True} if official else None))
-    return {"kind":"word","files":[primary,pdf],"primary":primary,"preview_file":pdf,
-            "preview":{"type":"document","title":title,"sections":blocks[:10],"images_embedded":len(images),
-                       "document_style":"official" if official else "standard"}}
+    editable_source = _editable_source("document", {
+        "title": title, "sections": blocks, "document_style": "official" if official else "standard",
+        "official_metadata": metadata,
+    }) if not images else None
+    preview = {
+        "type": "document", "title": title, "sections": blocks[:80],
+        "images_embedded": len(images), "document_style": "official" if official else "standard",
+        "official_metadata": metadata, "editable_source": editable_source,
+        "source_complete": editable_source is not None,
+    }
+    return {"kind":"word","files":[primary,pdf],"primary":primary,"preview_file":pdf,"preview":preview}
 
 
 def create_powerpoint(owner_id: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -611,8 +643,12 @@ def create_powerpoint(owner_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         retention_seconds=86400,
     )
     pdf = _preview_pdf(owner_id, title, slides, "slides", images=images)
-    return {"kind":"powerpoint","files":[primary,pdf],"primary":primary,"preview_file":pdf,
-            "preview":{"type":"slides","slides":slides[:12],"images_embedded":len(images)}}
+    editable_source = _editable_source("slide_deck", {"title": title, "slides": slides}) if not images else None
+    preview = {
+        "type": "slides", "slides": slides[:80], "images_embedded": len(images),
+        "editable_source": editable_source, "source_complete": editable_source is not None,
+    }
+    return {"kind":"powerpoint","files":[primary,pdf],"primary":primary,"preview_file":pdf,"preview":preview}
 
 
 def create_csv(owner_id: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -625,4 +661,9 @@ def create_csv(owner_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     for row in rows:
         if not isinstance(row,list) or len(row)>100: raise ValueError("Invalid CSV row.")
         writer.writerow([str(x)[:4000] if x is not None else "" for x in row])
-    return _write_artifact(owner_id,stream.getvalue().encode("utf-8-sig"),_safe_name(str(payload.get("title") or "RevelaAI-data"),".csv"),"text/csv",preview={"type":"table","headers":headers,"rows":rows[:30]},retention_seconds=86400)
+    title = str(payload.get("title") or "RevelaAI-data")[:160]
+    preview = {
+        "type": "table", "headers": headers, "rows": rows[:30],
+        "editable_source": _editable_source("csv", {"title": title, "headers": headers, "rows": rows}),
+    }
+    return _write_artifact(owner_id,stream.getvalue().encode("utf-8-sig"),_safe_name(title,".csv"),"text/csv",preview=preview,retention_seconds=86400)
