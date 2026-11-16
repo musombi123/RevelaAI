@@ -28,7 +28,9 @@ def estimate_tokens(text: str) -> int:
         return 0
     # The character heuristic intentionally errs high for code, identifiers,
     # punctuation-heavy JSON, and many non-English scripts.
-    by_characters = math.ceil(len(value) / 2.8)
+    ascii_characters = sum(1 for character in value if ord(character) < 128)
+    non_ascii_characters = len(value) - ascii_characters
+    by_characters = math.ceil(ascii_characters / 2.8 + non_ascii_characters / 1.0)
     by_words = math.ceil(len(re.findall(r"\S+", value)) * 1.35)
     return max(1, by_characters, by_words)
 
