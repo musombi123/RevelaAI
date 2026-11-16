@@ -97,10 +97,18 @@ def infer_workload_kind(task: str, explicit: WorkloadKind | str | None = None) -
     return best if scores[best] else WorkloadKind.CONVERSATION
 
 
-def _strategy_for(kind: WorkloadKind, source_count: int, token_count: int, budget: int) -> ProcessingStrategy:
+def _strategy_for(
+    kind: WorkloadKind,
+    source_count: int,
+    token_count: int,
+    budget: int,
+    total_chunks: int,
+) -> ProcessingStrategy:
     if kind == WorkloadKind.TOOL_EXECUTION:
         return ProcessingStrategy.TOOL_PREPARATION
-    if token_count <= budget and source_count <= 1:
+    # Character-based chunking can be required well before the token budget is
+    # exhausted. A multi-unit plan must never be labelled as direct processing.
+    if total_chunks <= 1 and token_count <= budget and source_count <= 1:
         return ProcessingStrategy.DIRECT
     return {
         WorkloadKind.DOCUMENT: ProcessingStrategy.SECTION_ANALYSIS,
@@ -168,7 +176,7 @@ def prepare_workload(request: WorkloadRequest) -> WorkloadPlan:
             total_tokens += estimate_tokens(chunk.text)
         total_chunks += len(chunks)
 
-    strategy = _strategy_for(kind, len(source_units), total_tokens, budget)
+    strategy = _strategy_for(kind, len(source_units), total_tokens, budget, total_chunks)
     warnings: list[str] = []
     if history_stats["dropped_messages"]:
         warnings.append(f"Compacted {history_stats['dropped_messages']} older conversation messages to fit the context budget.")
