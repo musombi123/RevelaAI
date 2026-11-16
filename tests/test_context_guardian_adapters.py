@@ -30,6 +30,8 @@ def test_programming_adapter_keeps_path_language_and_line_offsets():
     assert plan.strategy == "code_windowing"
     assert all(unit["metadata"]["path"] == "src/app.py" for unit in plan.units)
     assert plan.units[0]["start"] == 0
+    assert plan.units[0]["metadata"]["line_start"] == 1
+    assert plan.units[-1]["metadata"]["line_end"] == 79
     assert plan.units[-1]["end"] == len(code)
 
 
