@@ -86,12 +86,15 @@ def prepare_programming_workload(
     # Guardian offsets are character offsets; enrich each code window with
     # human-usable 1-based line bounds without changing source coordinates.
     source_by_id = {source.source_id: source.content for source in sources}
+    source_by_path = {str(source.metadata.get("path") or ""): source.content for source in sources}
     units = []
     for unit in plan.units:
         item = dict(unit)
-        source_text = source_by_id.get(str(item.get("source_id") or ""), "")
-        start, end = int(item.get("start", 0)), int(item.get("end", 0))
         metadata = dict(item.get("metadata") or {})
+        source_text = source_by_id.get(str(item.get("source_id") or ""))
+        if source_text is None:
+            source_text = source_by_path.get(str(metadata.get("path") or ""), "")
+        start, end = int(item.get("start", 0)), int(item.get("end", 0))
         metadata["line_start"] = source_text.count("\n", 0, start) + 1
         metadata["line_end"] = source_text.count("\n", 0, end) + (0 if end > start and source_text[end - 1:end] == "\n" else 1)
         item["metadata"] = metadata
