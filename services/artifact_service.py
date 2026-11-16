@@ -139,6 +139,20 @@ def _serialize(owner_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
         "canva_status": str(manifest.get("canva_status") or "not_connected"),
         "version": int(manifest.get("version") or 1),
         "edit_state": str(manifest.get("edit_state") or "idle"),
+        "edit_mode": str(manifest.get("edit_mode") or "do_it_for_me"),
+        "review_due": bool(manifest.get("review_due", False)),
+        "pending_edit": manifest.get("pending_edit"),
+        "version_history": [
+            {
+                "version": int(item.get("version") or index + 1),
+                "created_at": item.get("created_at"),
+                "formats": [str(key).upper() for key in (item.get("format_files") or {}).keys()],
+                "active": index == int(manifest.get("history_index", 0)),
+            }
+            for index, item in enumerate(manifest.get("history") or [])
+        ],
+        "can_undo": int(manifest.get("history_index", 0)) > 0,
+        "can_redo": int(manifest.get("history_index", 0)) < len(manifest.get("history") or []) - 1,
         "preview": manifest.get("preview"),
         "created_at": manifest.get("created_at"),
         "updated_at": manifest.get("updated_at"),
@@ -196,6 +210,13 @@ def register_artifact(
     if not primary_format:
         primary_format = next(iter(format_files))
     now = datetime.now(timezone.utc).isoformat()
+    initial_snapshot = {
+        "version": 1,
+        "format_files": dict(format_files),
+        "primary_format": primary_format,
+        "preview": preview,
+        "created_at": now,
+    }
     manifest = {
         "artifact_id": artifact_id,
         "owner_hash": owner_hash,
@@ -209,7 +230,13 @@ def register_artifact(
         "canva_status": "not_connected",
         "canva_error": None,
         "version": 1,
+        "next_version": 2,
+        "history": [initial_snapshot],
+        "history_index": 0,
         "edit_state": "idle",
+        "edit_mode": "do_it_for_me",
+        "review_due": False,
+        "pending_edit": None,
         "preview": preview,
         "created_at": now,
         "updated_at": now,
@@ -376,4 +403,207 @@ def update_artifact_canva(owner_id: str, artifact_id: str, **changes: Any) -> di
         manifest[key] = value
     manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
     _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
+    return _serialize(owner_id, manifest)
+
+
+
+def _stored_format_files(owner_id: str, file_records: list[dict[str, Any]]) -> tuple[dict[str, str], str]:
+    if not isinstance(file_records, list) or not file_records or len(file_records) > 12:
+        raise ValueError("A version must contain between 1 and 12 stored files.")
+    format_files: dict[str, str] = {}
+    for item in file_records:
+        if not isinstance(item, dict):
+            continue
+        file_id = str(item.get("file_id") or item.get("id") or "")
+        meta_path, metadata = _file_metadata(owner_id, file_id)
+        filename = str(metadata.get("filename") or item.get("filename") or "export.bin")
+        fmt = _format_for(filename)
+        if fmt in format_files:
+            raise ValueError("A version cannot contain duplicate export formats.")
+        format_files[fmt] = file_id
+    if not format_files:
+        raise ValueError("No valid stored files were available for this version.")
+    preferred = next((key for key in ("PNG", "PPTX", "DOCX", "XLSX", "PDF", "SVG", "JPG", "CSV", "MD", "TXT") if key in format_files), next(iter(format_files)))
+    return format_files, preferred
+
+
+def register_artifact_version(
+    owner_id: str,
+    artifact_id: str,
+    file_records: list[dict[str, Any]],
+    *,
+    preview: Any,
+    primary_file_id: str | None = None,
+) -> dict[str, Any]:
+    """Append a new immutable file set to an artifact; never overwrite an earlier export."""
+    manifest = _load_manifest(owner_id, artifact_id)
+    if manifest.get("edit_state") == "user_editing":
+        raise PermissionError("The artifact is currently being edited by the user. AI changes are paused.")
+    format_files, primary_format = _stored_format_files(owner_id, file_records)
+    for format_name, file_id in format_files.items():
+        meta_path, metadata = _file_metadata(owner_id, file_id)
+        metadata.update({
+            "artifact_id": artifact_id,
+            "artifact_type": manifest.get("type", "other"),
+            "artifact_title": manifest.get("title", "RevelaAI artifact"),
+            "artifact_format": format_name,
+            "artifact_version": int(manifest.get("next_version") or int(manifest.get("version") or 1) + 1),
+        })
+        _atomic_json(meta_path, metadata)
+    if primary_file_id:
+        primary = next((key for key, value in format_files.items() if value == primary_file_id), None)
+        if primary:
+            primary_format = primary
+
+    history = list(manifest.get("history") or [])
+    history_index = max(0, min(int(manifest.get("history_index", len(history) - 1)), len(history) - 1))
+    history = history[:history_index + 1]
+    version = int(manifest.get("next_version") or max([int(item.get("version") or 0) for item in history] + [0]) + 1)
+    now = datetime.now(timezone.utc).isoformat()
+    snapshot = {
+        "version": version,
+        "format_files": dict(format_files),
+        "primary_format": primary_format,
+        "preview": preview,
+        "created_at": now,
+    }
+    history.append(snapshot)
+    manifest.update({
+        "format_files": format_files,
+        "primary_format": primary_format,
+        "preview": preview,
+        "history": history,
+        "history_index": len(history) - 1,
+        "version": version,
+        "next_version": version + 1,
+        "edit_state": "idle",
+        "pending_edit": None,
+        "review_due": False,
+        "canva_design_id": None,
+        "canva_edit_url": None,
+        "canva_job_id": None,
+        "canva_status": "not_connected",
+        "canva_error": None,
+        "updated_at": now,
+        "download_expires_at": int(time.time()) + 86400,
+    })
+    _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
+    try:
+        from services.canva_service import auto_import_artifact
+        auto_import_artifact(owner_id, artifact_id)
+    except Exception:
+        pass
+    return _serialize(owner_id, _load_manifest(owner_id, artifact_id))
+
+
+def set_artifact_edit_state(
+    owner_id: str,
+    artifact_id: str,
+    state: str,
+    *,
+    mode: str | None = None,
+    review_due: bool | None = None,
+) -> dict[str, Any]:
+    """Apply guarded edit-state transitions for Canva and in-app editing."""
+    allowed_states = {"idle", "user_editing", "ai_editing"}
+    if state not in allowed_states:
+        raise ValueError("Invalid edit state.")
+    if mode is not None and mode not in {"guide_me", "do_it_for_me"}:
+        raise ValueError("Choose guide_me or do_it_for_me.")
+    manifest = _load_manifest(owner_id, artifact_id)
+    current = str(manifest.get("edit_state") or "idle")
+    if current == "user_editing" and state == "ai_editing":
+        raise PermissionError("The user is editing this artifact. AI editing is paused until the user returns to chat.")
+    if current == "ai_editing" and state == "user_editing":
+        # A user can always take over; the pending AI proposal is cancelled without changing the file.
+        manifest["pending_edit"] = None
+    manifest["edit_state"] = state
+    if mode is not None:
+        manifest["edit_mode"] = mode
+    if review_due is not None:
+        manifest["review_due"] = bool(review_due)
+    manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
+    return _serialize(owner_id, manifest)
+
+
+def store_artifact_edit_proposal(
+    owner_id: str,
+    artifact_id: str,
+    proposal: dict[str, Any],
+    *,
+    mode: str,
+) -> dict[str, Any]:
+    if mode not in {"guide_me", "do_it_for_me"}:
+        raise ValueError("Choose guide_me or do_it_for_me.")
+    manifest = _load_manifest(owner_id, artifact_id)
+    if manifest.get("edit_state") == "user_editing":
+        raise PermissionError("The user is editing this artifact. AI editing is paused.")
+    if int(proposal.get("base_version") or -1) != int(manifest.get("version") or 1):
+        raise RuntimeError("The artifact changed while the AI proposal was being prepared. Refresh and try again.")
+    manifest["edit_state"] = "ai_editing"
+    manifest["edit_mode"] = mode
+    manifest["review_due"] = False
+    manifest["pending_edit"] = {
+        "proposal_id": uuid.uuid4().hex,
+        "base_version": int(manifest.get("version") or 1),
+        "field_path": str(proposal.get("field_path") or "")[:180],
+        "before": proposal.get("before"),
+        "after": proposal.get("after"),
+        "rationale": str(proposal.get("rationale") or "")[:500],
+        "guide": str(proposal.get("guide") or "")[:1200] if mode == "guide_me" else None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
+    return _serialize(owner_id, manifest)
+
+
+def clear_artifact_edit_proposal(owner_id: str, artifact_id: str) -> dict[str, Any]:
+    manifest = _load_manifest(owner_id, artifact_id)
+    manifest["pending_edit"] = None
+    if manifest.get("edit_state") == "ai_editing":
+        manifest["edit_state"] = "idle"
+    manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
+    return _serialize(owner_id, manifest)
+
+
+def move_artifact_history(owner_id: str, artifact_id: str, direction: str) -> dict[str, Any]:
+    if direction not in {"undo", "redo"}:
+        raise ValueError("Choose undo or redo.")
+    manifest = _load_manifest(owner_id, artifact_id)
+    if manifest.get("edit_state") == "user_editing":
+        raise PermissionError("Return from the user editor before using AI version history.")
+    if manifest.get("edit_state") == "ai_editing" and manifest.get("pending_edit"):
+        raise PermissionError("Confirm or cancel the pending AI proposal before changing versions.")
+    history = list(manifest.get("history") or [])
+    index = int(manifest.get("history_index", len(history) - 1))
+    next_index = index - 1 if direction == "undo" else index + 1
+    if next_index < 0 or next_index >= len(history):
+        raise ValueError("There is no version to " + direction + ".")
+    snapshot = history[next_index]
+    manifest.update({
+        "history_index": next_index,
+        "version": int(snapshot.get("version") or next_index + 1),
+        "format_files": dict(snapshot.get("format_files") or {}),
+        "primary_format": str(snapshot.get("primary_format") or ""),
+        "preview": snapshot.get("preview"),
+        "edit_state": "idle",
+        "pending_edit": None,
+        "review_due": False,
+        "canva_design_id": None,
+        "canva_edit_url": None,
+        "canva_job_id": None,
+        "canva_status": "not_connected",
+        "canva_error": None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "download_expires_at": int(time.time()) + 86400,
+    })
+    _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
+    try:
+        from services.canva_service import auto_import_artifact
+        auto_import_artifact(owner_id, artifact_id)
+    except Exception:
+        pass
     return _serialize(owner_id, manifest)
