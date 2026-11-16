@@ -66,7 +66,7 @@ jobs:
           required.discard("/api/rtb/dashboard")
           missing = sorted(required - paths)
           assert not missing, f"Required platform routes missing: {missing}"
-          assert "/dashboard" in rtb_paths, f"RTB dashboard route missing from its router: {sorted(rtb_paths)}"
+          assert "/api/rtb/dashboard" in rtb_paths, f"RTB dashboard route missing from its router: {sorted(rtb_paths)}"
           print(f"FastAPI import and route smoke test passed ({len(required)} platform routes plus RTB router).")
           PY
       - name: Test Real-Time Brain autonomy, diagnostics, audit and scheduler contracts
