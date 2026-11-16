@@ -9,12 +9,14 @@ from zipfile import is_zipfile
 from pathlib import Path
 from typing import Any
 
-from services.runtime_config import DOCUMENT_MAX_MODEL_CHARS
 from ai.context_guardian_adapters import prepare_document_workload
 from utils.docx_utils import extract_text_from_docx
 
 logger = logging.getLogger("revelaai.document_service")
-MAX_DOCUMENT_SOURCE_CHARS = max(12000, min(int(os.getenv("REVELAAI_MAX_DOCUMENT_SOURCE_CHARS", "240000")), 500000))
+try:
+    MAX_DOCUMENT_SOURCE_CHARS = max(12000, min(int(os.getenv("REVELAAI_MAX_DOCUMENT_SOURCE_CHARS", "240000")), 500000))
+except (TypeError, ValueError):
+    MAX_DOCUMENT_SOURCE_CHARS = 240000
 
 
 def _document_context_processing(content: str, filename: str, document_type: str) -> dict[str, Any]:
@@ -331,7 +333,7 @@ def process_uploaded_document(
             raise ValueError("The PPTX presentation could not be safely read.") from exc
         if not content:
             raise ValueError("The PPTX presentation contains no readable slide text.")
-        content = _screen_untrusted_text(content, safe_name)[:DOCUMENT_MAX_MODEL_CHARS]
+        content = _screen_untrusted_text(content, safe_name)
         instruction = (prompt or f"Analyze the presentation {safe_name}.").strip()
         return (
             f"{instruction}\n\n{content}",
@@ -368,9 +370,6 @@ def process_uploaded_document(
                 "The uploaded text file is empty."
             )
 
-        content = content[
-            :DOCUMENT_MAX_MODEL_CHARS
-        ]
 
         prompt = (
             prompt
