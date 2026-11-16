@@ -837,21 +837,32 @@ def dispatch_gemini_tool(name: str, arguments: dict[str, Any], *, user_id: str |
     """Dispatch, then meter and audit the actual outcome without logging payloads."""
     started = time.monotonic()
     try:
-        guardian_plan = prepare_tool_workload(
-            f"Dispatch registered tool {str(name or '')[:120]}",
-            arguments if isinstance(arguments, dict) else {},
-            tool_names=[str(name or "")[:120]],
-            require_approval=True,
+        serialized_arguments = json.dumps(arguments if isinstance(arguments, dict) else {}, default=str).encode("utf-8")
+        if len(serialized_arguments) > MAX_ARGUMENT_BYTES:
+            guardian_telemetry = {
+                "service": "context_guardian", "kind": "tool_execution",
+                "preparation_skipped": "argument_size_limit",
+                "may_execute_tools": False, "side_effects_allowed": False,
+            }
+        else:
+            guardian_plan = prepare_tool_workload(
+                f"Dispatch registered tool {str(name or '')[:120]}",
+                arguments if isinstance(arguments, dict) else {},
+                tool_names=[str(name or "")[:120]],
+                require_approval=True,
+            )
+            guardian_telemetry = {
+                "service": "context_guardian", "kind": guardian_plan.kind,
+                "strategy": guardian_plan.strategy,
+                "estimated_tokens": guardian_plan.estimated_tokens,
+                "unit_count": guardian_plan.total_chunks,
+                "requires_approval": guardian_plan.execution.get("requires_approval") is True,
+                "may_execute_tools": guardian_plan.execution.get("may_execute_tools") is True,
+                "side_effects_allowed": guardian_plan.execution.get("side_effects_allowed") is True,
+            }
+        outcome = _dispatch_gemini_tool_impl(
+            name, arguments, user_id=user_id, authorization=authorization
         )
-        guardian_telemetry = {
-            "service": "context_guardian", "kind": guardian_plan.kind,
-            "strategy": guardian_plan.strategy,
-            "estimated_tokens": guardian_plan.estimated_tokens,
-            "unit_count": guardian_plan.total_chunks,
-            "requires_approval": guardian_plan.execution.get("requires_approval") is True,
-            "may_execute_tools": guardian_plan.execution.get("may_execute_tools") is True,
-            "side_effects_allowed": guardian_plan.execution.get("side_effects_allowed") is True,
-        }
     except (TypeError, ValueError):
         guardian_telemetry = {
             "service": "context_guardian", "kind": "tool_execution",
@@ -860,10 +871,6 @@ def dispatch_gemini_tool(name: str, arguments: dict[str, Any], *, user_id: str |
         }
         outcome = {"tool": str(name or ""), "status": "blocked",
                    "executed": False, "reason": "context_preparation_failed"}
-    else:
-        outcome = _dispatch_gemini_tool_impl(
-            name, arguments, user_id=user_id, authorization=authorization
-        )
     outcome["context_processing"] = guardian_telemetry
     status = str(outcome.get("status") or "blocked")
     result = outcome.get("result") if isinstance(outcome.get("result"), dict) else {}
