@@ -22,7 +22,7 @@ from services.productivity_service import (
     read_signed_file,
 )
 from research_global.engine import list_regions, search_global
-from ai.context_guardian_adapters import prepare_research_workload
+from ai.context_guardian_adapters import prepare_programming_workload, prepare_research_workload
 from services.runtime_config import get_active_text_provider, get_active_text_model
 from core_meter.meter import record_usage
 from revela_platform.database import SessionLocal, UsageEvent, ProductivityToolControl
@@ -406,6 +406,26 @@ def run_sandbox(body: SandboxInput, request: Request):
     tier=_plan_tier(_entitlement(request))
     _enforce_limit(user_id,"sandbox_python",tier,_request_timezone(request))
     payload=body.model_dump()
+    try:
+        code_files=[{"path":"main.py","language":"python","content":body.code}]
+        for index,item in enumerate(body.files, start=1):
+            path_value=str(item.get("path") or item.get("filename") or f"input_{index}.py")
+            content_value=str(item.get("content") or "")
+            if content_value:
+                code_files.append({"path":path_value,"language":"python","content":content_value})
+        guardian_plan=prepare_programming_workload(
+            "Prepare Python sandbox source context before isolated execution.",
+            code_files,max_chunk_chars=12000,max_chunks=32,
+        )
+        context_processing={
+            "service":"context_guardian","kind":guardian_plan.kind,
+            "strategy":guardian_plan.strategy,"source_count":guardian_plan.original_source_count,
+            "unit_count":guardian_plan.total_chunks,"estimated_tokens":guardian_plan.estimated_tokens,
+            "warnings":list(guardian_plan.warnings),
+            "execution_owner":"existing_isolated_sandbox",
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
     safety=_safety("sandbox_python",payload)
     base=os.getenv("SANDBOX_SERVICE_URL","").strip().rstrip("/")
     secret=os.getenv("SANDBOX_SHARED_SECRET","").strip()
@@ -421,7 +441,7 @@ def run_sandbox(body: SandboxInput, request: Request):
             raise RuntimeError("sandbox rejected the job")
         result=response.json()
         _record(user_id,"sandbox_python",request.headers.get("X-Country","GLOBAL"),started,True)
-        return {"status":"success","result":result,"safety":safety,"tier":tier}
+        return {"status":"success","result":result,"safety":safety,"tier":tier,"context_processing":context_processing}
     except Exception as exc:
         _record(user_id,"sandbox_python",request.headers.get("X-Country","GLOBAL"),started,False)
         LOG.warning("Sandbox request failed | type=%s",type(exc).__name__)
