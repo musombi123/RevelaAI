@@ -14,7 +14,7 @@ from ai.context_guardian import (
 
 
 def prepare_document_workload(
-    task: str, *, filename: str, content: str, document_type: str = "document",
+    task: str, *, filename: str, content: str = "", document_type: str = "document",
     page_ranges: Sequence[Mapping[str, Any]] = (), token_budget: int = 24000,
     max_chunk_chars: int = 18000, max_chunks: int = 64,
 ) -> WorkloadPlan:
