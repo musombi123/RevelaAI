@@ -685,6 +685,9 @@ def _image_task(body: WorkspaceExecuteInput, user_id: str, request: Request, *, 
     error = _image_entitlement(request)
     if error is not None:
         raise HTTPException(status_code=402, detail="Image generation is not enabled for this account.")
+    tier = _plan_tier(_entitlement(request))
+    _enforce_limit(user_id, "image_generation", tier, _request_timezone(request))
+    started = time.monotonic()
     options = parse_image_options(body.image_options)
     prompt = body.prompt
     if promotion:
@@ -705,6 +708,7 @@ def _image_task(body: WorkspaceExecuteInput, user_id: str, request: Request, *, 
     artifact = _absolute_artifact(request, register_image_asset(
         user_id, asset, str(body.title or body.prompt or "RevelaAI image")[:180],
     ))
+    _record(user_id, "image_generation", request.headers.get("X-Country", "GLOBAL"), started, True)
     return {
         "task": "promotion" if promotion else "image",
         "artifact": artifact,
@@ -722,6 +726,9 @@ def _image_edit_task(body: WorkspaceExecuteInput, user_id: str, request: Request
     error = _image_entitlement(request)
     if error is not None:
         raise HTTPException(status_code=402, detail="Image editing is not enabled for this account.")
+    tier = _plan_tier(_entitlement(request))
+    _enforce_limit(user_id, "image_generation", tier, _request_timezone(request))
+    started = time.monotonic()
     if not body.image_base64:
         raise HTTPException(status_code=422, detail="Image editing requires image_base64.")
     if not body.operations:
@@ -732,6 +739,7 @@ def _image_edit_task(body: WorkspaceExecuteInput, user_id: str, request: Request
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     artifact = _write_artifact(user_id, content, "RevelaAI-edited-image.png", "image/png",
                                preview={"type": "image", "width": width, "height": height})
+    _record(user_id, "image_generation", request.headers.get("X-Country", "GLOBAL"), started, True)
     return {"task": "image_edit", "artifact": _download_url(request, artifact),
             "image": {"width": width, "height": height, "format": "png"},
             "verification": {"image_decoded": True, "operations_applied": len(body.operations),
