@@ -60,3 +60,27 @@ def test_uploaded_document_planner_covers_full_extracted_source():
     assert telemetry["source_preserved"] is True
     assert telemetry["unit_count"] > 1
     assert not any("truncat" in warning.lower() for warning in telemetry["warnings"])
+
+
+
+def test_tool_gateway_prepares_context_without_changing_executor(monkeypatch):
+    from ai import gemini_tool_gateway as gateway
+
+    dispatched = []
+    monkeypatch.setattr(
+        gateway, "_dispatch_gemini_tool_impl",
+        lambda name, arguments, **kwargs: dispatched.append(name) or {
+            "tool": name, "status": "success", "executed": True, "result": {},
+        },
+    )
+    monkeypatch.setattr(gateway, "_record_usage_and_audit", lambda *args, **kwargs: None)
+
+    result = gateway.dispatch_gemini_tool(
+        "registered_read_tool", {"record_id": "abc"}, user_id="test-user",
+    )
+
+    assert dispatched == ["registered_read_tool"]
+    assert result["context_processing"]["service"] == "context_guardian"
+    assert result["context_processing"]["may_execute_tools"] is False
+    assert result["context_processing"]["side_effects_allowed"] is False
+    assert result["status"] == "success"
