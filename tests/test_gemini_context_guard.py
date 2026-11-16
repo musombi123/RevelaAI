@@ -205,3 +205,44 @@ def test_output_truncation_is_never_marked_as_complete_after_retry_budget(monkey
             )
 
     assert captured.value.error_code == "gemini_output_incomplete"
+
+
+def test_provider_token_rejection_triggers_adaptive_chunking_below_normal_threshold(monkeypatch):
+    _configure_gemini(monkeypatch)
+    monkeypatch.setattr(ai_client, "GEMINI_LONG_INPUT_CHUNK_CHARS", 24_000)
+    monkeypatch.setattr(ai_client, "GEMINI_LONG_INPUT_MAX_CHUNKS", 12)
+    monkeypatch.setattr(ai_client, "GEMINI_CONTEXT_TOKEN_BUDGET", 24_000)
+    calls = {"count": 0}
+
+    def fake_request(**kwargs):
+        calls["count"] += 1
+        messages = kwargs["messages"]
+        latest_user = next(
+            (item.get("content", "") for item in reversed(messages) if item.get("role") == "user"),
+            "",
+        )
+        if calls["count"] == 1:
+            raise ai_client.AIClientError(
+                "Input token count exceeds the model limit.",
+                provider="gemini",
+                status_code=400,
+                error_code="gemini_input_too_large",
+            )
+        if latest_user.startswith("LONG INPUT SECTION"):
+            return _candidate("Evidence notes for this section.")
+        return _candidate("Final answer after all sections.")
+
+    monkeypatch.setattr(ai_client, "_request_gemini", fake_request)
+    source = "Important source evidence with dates and figures. " * 100
+    result = ai_client._ask_gemini_text(
+        text="Document content:\n" + source,
+        system_prompt="Preserve evidence and do not invent details.",
+        session_id="adaptive-overflow-test",
+        context=[],
+    )
+
+    assert result["success"] is True
+    assert result["response"] == "Final answer after all sections."
+    assert result["context_processing"]["strategy"] == "context_guard_map_reduce"
+    assert result["context_processing"]["total_sections"] >= 2
+    assert result["context_processing"]["completed_sections"] == result["context_processing"]["total_sections"]
