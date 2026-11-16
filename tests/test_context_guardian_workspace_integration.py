@@ -46,3 +46,17 @@ def test_workspace_guardian_does_not_synthesize_after_segment_failure(monkeypatc
         )
     assert error.value.status_code == 503
     assert len(calls) == 2  # no final synthesis call
+
+
+
+def test_uploaded_document_planner_covers_full_extracted_source():
+    from services.document_service import _document_context_processing
+
+    source = "evidence " * 12000  # exceeds the old 90k direct-model cutoff
+    telemetry = _document_context_processing(source, "large-report.pdf", "pdf")
+
+    assert telemetry["service"] == "context_guardian"
+    assert telemetry["kind"] == "document"
+    assert telemetry["source_preserved"] is True
+    assert telemetry["unit_count"] > 1
+    assert telemetry["warnings"] == []
