@@ -103,12 +103,16 @@ def _probe_endpoint(
             (expected_hub is None or record.get("hub") == expected_hub)
             and (expected_service is None or payload.get("service") == expected_service)
         )
-        healthy = accepted and identity_matches
+        backend_storage_ok = not (
+            service_id == "revelacode_backend" and payload.get("mongo_connected") is False
+        )
+        healthy = accepted and identity_matches and backend_storage_ok
         result = {
             "id": service_id, "name": name,
             "status": "ok" if healthy else "degraded",
             "evidence": "health_endpoint_confirmed" if healthy else (
-                "health_identity_mismatch" if accepted and not identity_matches
+                "backend_database_unavailable" if accepted and not backend_storage_ok
+                else "health_identity_mismatch" if accepted and not identity_matches
                 else "health_payload_not_confirmed"
             ),
             "probe": probe, "http_status": status_code,
