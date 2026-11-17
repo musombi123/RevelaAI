@@ -45,7 +45,7 @@ async def birth_review(daughter_id: str, request: Request, authorization: str = 
     if not core_mesh_operator_allowed(user):
         return JSONResponse({"status":"error","error":{"code":"operator_required","message":"Approved Core Mesh operator review is required."}},status_code=403)
     body = await request.json()
-    return _run(service.review_birth, owner_id=user, daughter_id=daughter_id, approved=body.get("approved") is True)
+    return _run(service.review_birth, reviewer_id=user, daughter_id=daughter_id, approved=body.get("approved") is True)
 
 
 @router.post("/sync")
