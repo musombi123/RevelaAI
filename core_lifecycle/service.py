@@ -6,15 +6,14 @@ import json
 import threading
 import os
 import re
-import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Integer, JSON, String, Text, select
+from sqlalchemy import Boolean, DateTime, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from revela_platform.database import Base, DATABASE_URL, SessionLocal, engine
+from revela_platform.database import Base, DATABASE_URL, SessionLocal
 
 
 
@@ -54,6 +53,7 @@ class Daughter(Base):
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_warning_day: Mapped[int] = mapped_column(Integer, default=0)
     review_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    inheritance_consent: Mapped[bool] = mapped_column(Boolean, default=False)
     transfer_state: Mapped[str] = mapped_column(String(24), default="active")
 
 
@@ -241,6 +241,7 @@ def birth_daughter(*, owner_id: str, mother_id: str, hub_plan: str, device_id: s
             status="pending_review" if review_required else "research_active",
             core_versions={k: "reachable" if v else "unavailable" for k, v in health.items()},
             inherited_memory=inherited, review_required=review_required,
+            inheritance_consent=bool(consent_to_inherit),
         )
         db.add(row)
         db.commit()
@@ -341,7 +342,7 @@ def inherit_memory(*, owner_id: str, dead_daughter_id: str, new_daughter_id: str
         old, new = db.get(Daughter, dead_daughter_id), db.get(Daughter, new_daughter_id)
         if not old or not new or old.owner_id != owner_id or new.owner_id != owner_id:
             raise LifecycleError("daughter_not_found", "Both daughters must belong to this account.", 404)
-        if old.status not in {"retired", "expired"} or new.mother_id != old.daughter_id:
+        if old.status not in {"retired", "expired"} or new.mother_id != old.daughter_id or new.inheritance_consent is not True:
             raise LifecycleError("lineage_invalid", "Only a child of a retired/expired parent may inherit.", 409)
         memory = _safe_memory(old.inherited_memory)
         # Inherit only measured defensive observations; no raw payloads or identity.
@@ -397,7 +398,7 @@ def research_metrics(*, owner_id: str, generation: str | None = None) -> dict[st
                 "expiry": row.expiry.isoformat(), "attacks_faced": faced,
                 "attacks_blocked": blocked, "new_tools_born": len({x.tool_born for x in observations if x.tool_born}),
                 "offline_days": None, "offline_days_status": "not_measured",
-                "user_data_lost": 0, "user_data_loss_status": "not_observed_by_server",
+                "user_data_lost": None, "user_data_loss_status": "not_measured_device_side",
                 "evidence_records": len(observations),
             })
     return {"research_mode": True, "production_mode": False, "metrics": result,
