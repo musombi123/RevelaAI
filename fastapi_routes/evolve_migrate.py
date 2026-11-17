@@ -804,6 +804,8 @@ async def birth_living_instance(
             parent_instance_id=body.parent_instance_id,
             consent_to_inherit=body.consent_to_inherit,
         )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Parent lifecycle instance not found.") from exc
     except Exception as exc:
         raise _lifecycle_http_error(exc) from exc
 
