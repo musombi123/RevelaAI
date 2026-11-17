@@ -265,18 +265,18 @@ def birth_daughter(*, owner_id: str, mother_id: str, hub_plan: str, device_id: s
     }
 
 
-def review_birth(*, owner_id: str, daughter_id: str, approved: bool) -> dict[str, Any]:
+def review_birth(*, reviewer_id: str, daughter_id: str, approved: bool) -> dict[str, Any]:
     _persistent_store_required()
     with SessionLocal() as db:
         row = db.get(Daughter, daughter_id)
-        if not row or row.owner_id != owner_id:
+        if not row:
             raise LifecycleError("daughter_not_found", "Daughter not found.", 404)
         if not row.review_required or row.status != "pending_review":
             raise LifecycleError("review_not_pending", "No birth review is pending.", 409)
         row.status = "research_active" if approved else "rejected"
         row.review_required = False
         db.commit()
-    _ledger(owner_id, "birth_review", daughter_id, {"approved": bool(approved)})
+    _ledger(reviewer_id, "birth_review", daughter_id, {"approved": bool(approved)})
     return {"daughter_id": daughter_id, "status": row.status}
 
 
