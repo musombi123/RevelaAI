@@ -63,6 +63,7 @@ logger = logging.getLogger("revelaai.asgi")
 
 _daily_learning_task: asyncio.Task | None = None
 _rtb_monitor_task: asyncio.Task | None = None
+_lifecycle_expiry_task: asyncio.Task | None = None
 
 
 def _seconds_until_daily_learning(now: datetime | None = None) -> float:
@@ -304,6 +305,40 @@ async def start_rtb_monitor() -> None:
     enabled = os.getenv("REVELAAI_RTB_SCHEDULER_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
     if enabled and (_rtb_monitor_task is None or _rtb_monitor_task.done()):
         _rtb_monitor_task = asyncio.create_task(rtb_monitor_loop(), name="revelaai-rtb-monitor")
+
+
+@app.on_event("startup")
+async def start_lifecycle_expiry_scheduler() -> None:
+    """Run bounded lease checks once on startup and then every 24 hours."""
+    global _lifecycle_expiry_task
+    enabled = os.getenv("REVELAAI_LIFECYCLE_SCHEDULER_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+    if not enabled or (_lifecycle_expiry_task is not None and not _lifecycle_expiry_task.done()):
+        return
+
+    async def _loop():
+        from core_lifecycle.service import check_expiry
+        while True:
+            try:
+                await asyncio.to_thread(check_expiry)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Core Lifecycle expiry check unavailable | error_type=%s", type(exc).__name__)
+            await asyncio.sleep(24 * 60 * 60)
+
+    _lifecycle_expiry_task = asyncio.create_task(_loop(), name="revelaai-core-lifecycle-expiry")
+
+
+@app.on_event("shutdown")
+async def stop_lifecycle_expiry_scheduler() -> None:
+    global _lifecycle_expiry_task
+    if _lifecycle_expiry_task is not None:
+        _lifecycle_expiry_task.cancel()
+        try:
+            await _lifecycle_expiry_task
+        except asyncio.CancelledError:
+            pass
+        _lifecycle_expiry_task = None
 
 
 @app.on_event("shutdown")
