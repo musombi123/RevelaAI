@@ -184,8 +184,11 @@ def _safe_memory(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def required_core_health() -> dict[str, bool]:
     """Read actual ZERO/ONE/TWO probes; other subsystems require explicit health flags."""
     from ai.core_mesh import get_core_mesh_dashboard
-    snapshot = get_core_mesh_dashboard(force_refresh=True)
-    cores = snapshot.get("cores", {})
+    try:
+        snapshot = get_core_mesh_dashboard(force_refresh=True)
+        cores = snapshot.get("cores", {}) if isinstance(snapshot, dict) else {}
+    except Exception:
+        cores = {}
     health = {
         "usect_zero": cores.get("zero", {}).get("reachable") is True,
         "usect_one": cores.get("one", {}).get("reachable") is True,
