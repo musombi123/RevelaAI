@@ -8,6 +8,7 @@ on:
       - "fastapi_routes/evolve_migrate.py"
       - "asgi.py"
       - "tests/test_usect_evolve_migrate.py"
+      - "tests/test_living_system_lifecycle.py"
       - ".github/workflows/usect-evolve-migrate.yml"
   push:
     branches: [main, usect-evolve-migrate]
@@ -37,4 +38,4 @@ jobs:
       - name: Compile new organs and router
         run: python -m compileall -q core_evolve core_migrate fastapi_routes/evolve_migrate.py
       - name: Run USECT-EVOLVE and USECT-MIGRATE tests
-        run: python -m pytest -q tests/test_usect_evolve_migrate.py
+        run: python -m pytest -q tests/test_usect_evolve_migrate.py tests/test_living_system_lifecycle.py
