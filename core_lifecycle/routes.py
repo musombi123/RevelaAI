@@ -91,6 +91,15 @@ async def observation(request: Request, authorization: str = Header(default=""))
         evidence_sha256=str(body.get("evidence_sha256") or ""))
 
 
+@router.get("/research/evidence/verify")
+async def verify_evidence(authorization: str = Header(default="")):
+    user, error = _identity(authorization)
+    if error: return error
+    if not core_mesh_operator_allowed(user):
+        return JSONResponse({"status":"error","error":{"code":"operator_required","message":"Approved Core Mesh operator access is required."}},status_code=403)
+    return _run(service.verify_evidence_chain)
+
+
 @router.get("/research/metrics")
 async def metrics(generation: str | None = None, authorization: str = Header(default="")):
     user, error = _identity(authorization)
