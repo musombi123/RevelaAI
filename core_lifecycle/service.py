@@ -27,7 +27,7 @@ HUB_TOOLS = {
     "biashara": {"biashara"},
     "free": set(),
 }
-SENSITIVE_KEYS = {"private_key", "password", "chat", "message", "ip", "email", "phone", "identity", "user_data"}
+SENSITIVE_KEYS = {"private_key", "password", "chat", "message", "ip", "email", "phone", "identity", "user_data", "private", "personal", "citizen", "conversation", "raw"}
 
 
 class LifecycleError(ValueError):
