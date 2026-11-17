@@ -943,28 +943,7 @@ paths:
         - in: query
           name: generation
           required: false
-          schema: {type: string, pattern: '^G[1-9][0-9]*  securitySchemes:
-    RevelaCodeBearer:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-  parameters:
-    Country:
-      name: country
-      in: query
-      required: false
-      schema:
-        type: string
-        default: KE
-      description: Backward-compatible Kenya default.
-    Language:
-      name: lang
-      in: query
-      required: false
-      schema:
-        type: string
-        enum: [en, de, zh, ja, fr, es, sw]
-}
+          schema: {type: string, pattern: '^G[1-9][0-9]*$'}
       responses:
         '200': {description: Measured metrics and explicit unmeasured fields}
         '401': {description: Authentication required}
