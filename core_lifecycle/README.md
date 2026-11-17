@@ -12,7 +12,7 @@ This layer is additive. It does not replace USECT ZERO/ONE/TWO, the existing evi
 - Persistent daughter and observation records using the existing RevelaAI SQLAlchemy database. Lifecycle operations fail closed unless REVELA_DATABASE_URL points to PostgreSQL. Do not rely on Render's ephemeral filesystem.
 - Birth preflight probes ZERO, Genesis/ONE and Infinite Mind/TWO. Living Brain, Global Brain, Evolver and Foundary each require an explicit healthy runtime flag; missing flags are unhealthy.
 - First five births per account remain pending operator review.
-- Hub-plan metadata restricts declared tool scope: Shamba → Shamba, Elimu → Elimu, Biashara → Biashara, Free → no tools/text-only.
+- Birth records declare a hub tool policy: Shamba → Shamba, Elimu → Elimu, Biashara → Biashara, Free → no tools/text-only. Enforcement inside the existing tool dispatcher is not yet integrated, so this is not a production entitlement boundary.
 - Defensive-memory filtering and measured observation records. No raw payload, citizen identity, password, IP address or conversation is part of the inheritance schema.
 - 30-day server-side lease records, warning schedule and expiry status transitions.
 - Retirement preserves research evidence and all user-owned data. It does not claim to wipe device keys.
@@ -72,6 +72,7 @@ A publishable comparison requires a fixed benchmark suite, repeated runs, false-
 ## Current limitations / not accepted as complete
 
 - Device-side 30-day offline enforcement and local key deletion.
+- Runtime enforcement of the birth certificate hub tool policy against the existing tool dispatcher.
 - Flash/Bluetooth two-device consent and atomic source locking.
 - Single-active-handler Mother/Daughter failover.
 - Independent readiness endpoints for Living Brain, Global Brain, Evolver and Foundary.
