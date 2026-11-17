@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import os
 import re
 import secrets
@@ -14,7 +15,7 @@ from sqlalchemy import Boolean, DateTime, Integer, JSON, String, Text, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from revela_platform.database import Base, DATABASE_URL, SessionLocal, engine
-from core_auditor.ledger import AuditLedger, AuditLedgerError
+
 
 
 RESEARCH_MODE = True
@@ -70,6 +71,18 @@ class Observation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class LifecycleEvidence(Base):
+    __tablename__ = "revela_core_lifecycle_evidence"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    actor_user_id: Mapped[str] = mapped_column(String(160), index=True)
+    action: Mapped[str] = mapped_column(String(100))
+    object_id: Mapped[str] = mapped_column(String(160), index=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    previous_hash: Mapped[str] = mapped_column(String(64))
+    record_hash: Mapped[str] = mapped_column(String(64), unique=True)
+
+
 class Transfer(Base):
     __tablename__ = "revela_core_lifecycle_transfers"
     transfer_id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -94,14 +107,54 @@ def _persistent_store_required() -> None:
         raise LifecycleError("durable_store_required", "Core lifecycle is disabled until REVELA_DATABASE_URL points to durable PostgreSQL.", 503)
 
 
+_EVIDENCE_LOCK = threading.RLock()
+_ZERO_HASH = "0" * 64
+
+
 def _ledger(owner_id: str, action: str, daughter_id: str, detail: dict[str, Any]) -> None:
-    # AuditLedger is retained as the existing evidence implementation, but its
-    # path must be on a mounted persistent disk; DB records are the authoritative ledger.
+    """Append a hash-chained event to the same durable PostgreSQL store as lifecycle state."""
     _persistent_store_required()
-    from revela_platform.database import AuditRecord
-    with SessionLocal() as db:
-        db.add(AuditRecord(actor_user_id=owner_id, action="lifecycle." + action, object_id=daughter_id, detail=detail))
+    with _EVIDENCE_LOCK, SessionLocal() as db:
+        prior = db.query(LifecycleEvidence).order_by(LifecycleEvidence.id.desc()).first()
+        previous_hash = prior.record_hash if prior else _ZERO_HASH
+        body = {
+            "timestamp": _now().isoformat(),
+            "actor_user_id": owner_id[:160],
+            "action": ("lifecycle." + action)[:100],
+            "object_id": daughter_id[:160],
+            "detail": detail,
+            "previous_hash": previous_hash,
+        }
+        canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        record_hash = hashlib.sha256(canonical).hexdigest()
+        db.add(LifecycleEvidence(
+            timestamp=_now(), actor_user_id=owner_id[:160],
+            action=("lifecycle." + action)[:100], object_id=daughter_id[:160],
+            detail=detail, previous_hash=previous_hash, record_hash=record_hash,
+        ))
         db.commit()
+
+
+def verify_evidence_chain() -> dict[str, Any]:
+    _persistent_store_required()
+    prior, count = _ZERO_HASH, 0
+    with SessionLocal() as db:
+        rows = db.query(LifecycleEvidence).order_by(LifecycleEvidence.id.asc()).all()
+        for row in rows:
+            body = {
+                "timestamp": row.timestamp.isoformat(),
+                "actor_user_id": row.actor_user_id,
+                "action": row.action,
+                "object_id": row.object_id,
+                "detail": row.detail or {},
+                "previous_hash": row.previous_hash,
+            }
+            canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            expected = hashlib.sha256(canonical).hexdigest()
+            if row.previous_hash != prior or row.record_hash != expected:
+                raise LifecycleError("evidence_chain_invalid", "Lifecycle evidence chain integrity check failed.", 503)
+            prior, count = row.record_hash, count + 1
+    return {"ok": True, "records": count, "head_hash": prior}
 
 
 def _digest(value: str) -> str:
