@@ -839,6 +839,136 @@ paths:
         '201': {description: Blueprint; physical actuation remains disabled}
         '402': {description: Enterprise entitlement required}
 
+
+  /revelaai/birth:
+    post:
+      operationId: birthResearchDaughter
+      summary: Create a bounded daughter birth record
+      description: Legal and Research only. Device generates its key pair locally and sends only the public key. Birth is refused unless all seven required health checks pass. First five births per account require operator review.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [hub_plan, device_id, public_key]
+              properties:
+                mother_id: {type: string, maxLength: 64}
+                hub_plan: {type: string, enum: [shamba, elimu, biashara, free]}
+                device_id: {type: string, maxLength: 200}
+                public_key: {type: string, minLength: 64, maxLength: 4096}
+                consent_to_inherit: {type: boolean, default: false}
+      responses:
+        '200': {description: Birth record created; pending review where applicable}
+        '401': {description: RevelaCode authentication required}
+        '403': {description: Inheritance consent or ownership rejected}
+        '503': {description: Durable database or required core health unavailable}
+  /revelaai/sync:
+    post:
+      operationId: syncResearchDaughter
+      summary: Sync daughter health and defensive memory with Mother
+      description: Extends the 30-day research lease only when Mother and the submitted report show all required cores healthy. Accepts filtered defensive memory, never user chats or raw attack payloads.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [daughter_id, learned_memory_summary, health_report]
+              properties:
+                daughter_id: {type: string}
+                learned_memory_summary:
+                  type: array
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [pattern_id, attack_type, block_method]
+                    properties:
+                      pattern_id: {type: string, maxLength: 100}
+                      attack_type: {type: string, maxLength: 80}
+                      block_method: {type: string, maxLength: 80}
+                      tool_born: {type: string, maxLength: 120}
+                      generation: {type: integer, minimum: 1}
+                health_report: {type: object}
+      responses:
+        '200': {description: Lease and core version record updated}
+        '401': {description: Authentication required}
+        '503': {description: Required core health or durable store unavailable}
+  /revelaai/death:
+    post:
+      operationId: retireResearchDaughter
+      summary: Retire or mark an expired daughter
+      description: Records retirement and requests device-side local key cleanup. Server never deletes user files, hub data or conversations and cannot attest cleanup on an offline device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [daughter_id]
+              properties:
+                daughter_id: {type: string}
+                reason: {type: string, maxLength: 120}
+      responses:
+        '200': {description: Retirement recorded; local key wipe remains a device responsibility}
+        '401': {description: Authentication required}
+  /revelaai/inherit:
+    post:
+      operationId: inheritResearchMemory
+      summary: Inherit reviewed defensive memory into a child generation
+      description: Requires same-account ownership, a retired or expired parent, explicit consent at birth and an existing child lineage. No executable code is auto-deployed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [dead_daughter_id, new_daughter_id]
+              properties:
+                dead_daughter_id: {type: string}
+                new_daughter_id: {type: string}
+      responses:
+        '200': {description: Defensive memory lineage recorded}
+        '403': {description: Ownership or consent requirement failed}
+        '409': {description: Invalid lineage}
+  /revelaai/research/metrics:
+    get:
+      operationId: getResearchLifecycleMetrics
+      summary: Retrieve measured lifecycle research metrics
+      description: Returns only evidence-backed server observations. Offline days are null until device-attested telemetry exists. No benchmark values are fabricated.
+      parameters:
+        - in: query
+          name: generation
+          required: false
+          schema: {type: string, pattern: '^G[1-9][0-9]*  securitySchemes:
+    RevelaCodeBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Country:
+      name: country
+      in: query
+      required: false
+      schema:
+        type: string
+        default: KE
+      description: Backward-compatible Kenya default.
+    Language:
+      name: lang
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [en, de, zh, ja, fr, es, sw]
+}
+      responses:
+        '200': {description: Measured metrics and explicit unmeasured fields}
+        '401': {description: Authentication required}
+
 components:
   securitySchemes:
     RevelaCodeBearer:
