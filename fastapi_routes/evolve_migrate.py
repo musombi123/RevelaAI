@@ -6,7 +6,9 @@ import logging
 import os
 import re
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import BaseModel, ConfigDict, Field
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -688,3 +690,208 @@ async def create_robot_blueprint(
     except MigrationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"blueprint": blueprint.model_dump(mode="json"), "physical_actuation_enabled": False}
+
+
+# =========================================================
+# LIVING SYSTEMS LAB — BIRTH / DEFENSIVE MEMORY / RETIREMENT
+# =========================================================
+
+class LivingLifecycleInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    system_id: str = Field(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
+    artifact_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    lease_days: int = Field(default=30, ge=1, le=30)
+    parent_instance_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    consent_to_inherit: bool = False
+
+
+class LivingObservationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    benchmark_id: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{2,79}$")
+    attack_class: Literal[
+        "auth_bruteforce", "sql_injection", "cross_site_scripting", "path_traversal",
+        "request_rate_abuse", "unsafe_deserialization", "dependency_vulnerability",
+        "malformed_input", "other",
+    ]
+    outcome: Literal["blocked", "detected", "missed", "false_positive"]
+    source: Literal["synthetic_fixture", "controlled_lab", "production_telemetry"]
+    evidence_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    control_id: Literal[
+        "auth_rate_limit", "parameterized_queries", "output_encoding", "path_allowlist",
+        "request_body_limit", "dependency_patch", "mfa_requirement", "manual_triage",
+    ] | None = None
+
+
+class LivingMemoryReviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    decision: Literal["approve", "reject"]
+    control_ids: list[Literal[
+        "auth_rate_limit", "parameterized_queries", "output_encoding", "path_allowlist",
+        "request_body_limit", "dependency_patch", "mfa_requirement", "manual_triage",
+    ]] = Field(default_factory=list, max_length=20)
+    rationale: str = Field(min_length=3, max_length=1000)
+
+
+class LivingRetirementInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    reason: str = Field(min_length=8, max_length=500)
+
+
+async def _authorize_living_lab(request: Request, license_token: str | None) -> str:
+    actor = await _require_factory_operator(request)
+    _require_enterprise_license(license_token, "evolve")
+    return actor
+
+
+def _lifecycle_http_error(exc: Exception) -> HTTPException:
+    from core_evolve.lifecycle import LifecycleError, LifecycleStoreUnavailable
+
+    if isinstance(exc, LifecycleStoreUnavailable):
+        return HTTPException(status_code=503, detail="The durable Living Systems research store is unavailable.")
+    if isinstance(exc, LifecycleError):
+        return HTTPException(status_code=409, detail=str(exc))
+    return HTTPException(status_code=503, detail="The Living Systems operation could not be completed.")
+
+
+@router.get("/lifecycle/dashboard")
+async def living_lifecycle_dashboard(
+    request: Request,
+    x_revela_license: str | None = Header(default=None, alias="X-Revela-License"),
+) -> dict:
+    await _authorize_living_lab(request, x_revela_license)
+    from core_evolve import lifecycle
+    try:
+        return await run_in_threadpool(lifecycle.dashboard)
+    except Exception as exc:
+        raise _lifecycle_http_error(exc) from exc
+
+
+@router.get("/lifecycle/instances")
+async def list_living_instances(
+    request: Request,
+    system_id: str | None = None,
+    limit: int = 50,
+    x_revela_license: str | None = Header(default=None, alias="X-Revela-License"),
+) -> dict:
+    await _authorize_living_lab(request, x_revela_license)
+    from core_evolve import lifecycle
+    try:
+        items = await run_in_threadpool(lifecycle.list_instances, system_id, limit)
+        return {"instances": items, "count": len(items), "source": "mongodb"}
+    except Exception as exc:
+        raise _lifecycle_http_error(exc) from exc
+
+
+@router.post("/lifecycle/instances", status_code=201)
+async def birth_living_instance(
+    body: LivingLifecycleInput,
+    request: Request,
+    x_revela_license: str | None = Header(default=None, alias="X-Revela-License"),
+) -> dict:
+    actor = await _authorize_living_lab(request, x_revela_license)
+    from core_evolve import lifecycle
+    try:
+        return await run_in_threadpool(
+            lifecycle.create_birth,
+            system_id=body.system_id,
+            artifact_sha256=body.artifact_sha256,
+            lease_days=body.lease_days,
+            actor_id=actor,
+            parent_instance_id=body.parent_instance_id,
+            consent_to_inherit=body.consent_to_inherit,
+        )
+    except Exception as exc:
+        raise _lifecycle_http_error(exc) from exc
+
+
+@router.post("/lifecycle/instances/{instance_id}/observations", status_code=201)
+async def record_living_observation(
+    instance_id: str,
+    body: LivingObservationInput,
+    request: Request,
+    x_revela_license: str | None = Header(default=None, alias="X-Revela-License"),
+) -> dict:
+    actor = await _authorize_living_lab(request, x_revela_license)
+    from core_evolve import lifecycle
+    try:
+        return await run_in_threadpool(
+            lifecycle.record_observation,
+            instance_id=instance_id,
+            benchmark_id=body.benchmark_id,
+            attack_class=body.attack_class,
+            outcome=body.outcome,
+            source=body.source,
+            evidence_sha256=body.evidence_sha256,
+            control_id=body.control_id,
+            actor_id=actor,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Lifecycle instance not found.") from exc
+    except Exception as exc:
+        raise _lifecycle_http_error(exc) from exc
+
+
+@router.post("/lifecycle/instances/{instance_id}/memory-review")
+async def review_living_memory(
+    instance_id: str,
+    body: LivingMemoryReviewInput,
+    request: Request,
+    x_revela_license: str | None = Header(default=None, alias="X-Revela-License"),
+) -> dict:
+    actor = await _authorize_living_lab(request, x_revela_license)
+    from core_evolve import lifecycle
+    try:
+        return await run_in_threadpool(
+            lifecycle.review_memory,
+            instance_id=instance_id,
+            decision=body.decision,
+            control_ids=body.control_ids,
+            rationale=body.rationale,
+            actor_id=actor,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Lifecycle instance not found.") from exc
+    except Exception as exc:
+        raise _lifecycle_http_error(exc) from exc
+
+
+@router.post("/lifecycle/instances/{instance_id}/retire")
+async def retire_living_instance(
+    instance_id: str,
+    body: LivingRetirementInput,
+    request: Request,
+    x_revela_license: str | None = Header(default=None, alias="X-Revela-License"),
+) -> dict:
+    actor = await _authorize_living_lab(request, x_revela_license)
+    from core_evolve import lifecycle
+    try:
+        return await run_in_threadpool(
+            lifecycle.retire_instance,
+            instance_id=instance_id,
+            reason=body.reason,
+            actor_id=actor,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Lifecycle instance not found.") from exc
+    except Exception as exc:
+        raise _lifecycle_http_error(exc) from exc
+
+
+@router.get("/lifecycle/instances/{instance_id}/report")
+async def living_instance_report(
+    instance_id: str,
+    request: Request,
+    x_revela_license: str | None = Header(default=None, alias="X-Revela-License"),
+) -> dict:
+    await _authorize_living_lab(request, x_revela_license)
+    from core_evolve import lifecycle
+    try:
+        return await run_in_threadpool(lifecycle.instance_report, instance_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Lifecycle instance not found.") from exc
+    except Exception as exc:
+        raise _lifecycle_http_error(exc) from exc
