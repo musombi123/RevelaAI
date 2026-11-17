@@ -114,7 +114,7 @@ def _safe_memory(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not isinstance(item, dict):
             continue
         keys = {str(k).lower() for k in item}
-        if keys & SENSITIVE_KEYS:
+        if any(any(marker in key for marker in SENSITIVE_KEYS) for key in keys):
             continue
         row = {
             "pattern_id": str(item.get("pattern_id", ""))[:100],
@@ -253,8 +253,9 @@ def check_expiry(*, now: datetime | None = None) -> dict[str, Any]:
     with SessionLocal() as db:
         rows = db.query(Daughter).filter(Daughter.status.in_(["research_active", "pending_review"])).all()
         for row in rows:
-            day = max(0, (current - row.birth_time).days)
-            if current >= row.expiry and (row.synced_at is None or row.synced_at < row.expiry - timedelta(days=LIFETIME_DAYS)):
+            anchor = row.synced_at or row.birth_time
+            day = max(0, (current - anchor).days)
+            if current >= row.expiry:
                 row.status = "expired"
                 expired.append(row.daughter_id)
                 _ledger(row.owner_id, "expiry", row.daughter_id, {"reason": "expiry_no_sync", "timestamp": current.isoformat()})
