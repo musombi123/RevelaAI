@@ -265,6 +265,19 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                 },
             })
         reply = str(result.get("response") or "").strip()
+        legend_learning = None
+        if (
+            reply and not result.get("error")
+            and str(result.get("provider") or "").lower() in {"gemini", "google", "google-ai", "googleai"}
+            and intent not in {"image_generation", "image", "visual_generation"}
+        ):
+            try:
+                from ai.legend_bridge import learn_from_gemini
+                legend_learning = learn_from_gemini(message, reply, modality="text")
+                if legend_learning:
+                    logger.info("Legend Gemini method capture outcome | status=%s", legend_learning.get("status"))
+            except Exception:
+                logger.info("Legend learning skipped; fallback response preserved", exc_info=True)
         if reply and not result.get("error"):
             hub = str(interaction.get("hub") or result.get("domain") or "general")
             if interaction.get("hubRequested") == "auto" and hub != "auto" and not reply.startswith("[Auto →"):
@@ -293,7 +306,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                     "capabilities": interaction["capabilities"],
                     "operator_tool": result.get("operator_tool"),
                     "tool_execution": result.get("tool_execution"),
-                    "context_processing": result.get("context_processing") or guardian_telemetry,
+                    "context_processing": result.get("context_processing") or guardian_telemetry,\n                    "legend_learning": legend_learning,
                 },
             })
         logger.warning("Provider pipeline returned no usable answer")
