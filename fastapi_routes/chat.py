@@ -306,7 +306,8 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                     "capabilities": interaction["capabilities"],
                     "operator_tool": result.get("operator_tool"),
                     "tool_execution": result.get("tool_execution"),
-                    "context_processing": result.get("context_processing") or guardian_telemetry,\n                    "legend_learning": legend_learning,
+                    "context_processing": result.get("context_processing") or guardian_telemetry,
+                    "legend_learning": legend_learning,
                 },
             })
         logger.warning("Provider pipeline returned no usable answer")
