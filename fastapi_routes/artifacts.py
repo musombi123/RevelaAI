@@ -268,7 +268,7 @@ def _validated_upload(upload: UploadFile, content: bytes) -> tuple[str, str]:
                         raise HTTPException(status_code=422, detail="The Office document package contains an invalid compressed entry.")
                     if item.compress_size > 0 and item.file_size / item.compress_size > 200:
                         raise HTTPException(status_code=422, detail="The Office document compression ratio is too high for safe import.")
-                    normalized_name = item.filename.replace("\\\\", "/")
+                    normalized_name = item.filename.replace(chr(92), "/")
                     if normalized_name.startswith("/") or any(part == ".." for part in normalized_name.split("/")):
                         raise HTTPException(status_code=422, detail="The Office document package contains an unsafe path.")
                 names = {item.filename for item in members}
