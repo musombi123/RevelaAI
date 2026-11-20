@@ -202,7 +202,7 @@ def _infer_presentation_format(body: WorkspaceExecuteInput) -> None:
     if "format" in body.model_fields_set or body.format != "word":
         return
     explicit_other_deliverable = re.search(
-        r"\\b(?:word document|word file|docx|pdf document|pdf report|excel workbook|spreadsheet|csv file)\\b",
+        r"\b(?:word document|word file|docx|pdf document|pdf report|excel workbook|spreadsheet|csv file)\b",
         body.prompt,
         re.IGNORECASE,
     )
