@@ -72,7 +72,7 @@ from typing import Any
 from ai.ai_client import ask_hf
 from ai.system_prompt import SYSTEM_PROMPT
 from ai.orchestrator import Orchestrator
-from ai.usect_zero_tools import execute_for_message, tool_catalog_prompt
+from ai.usect_zero_tools import execute_for_message
 from ai.unknown_learning import attach_genesis_proposal, clear_pending_unknown_ask, get_pending_unknown_ask, register_unknown_ask, save_teaching
 from ai.core_mesh import (
     CoreMeshError,
@@ -1799,6 +1799,7 @@ def process_message(
         include_automation=bool(allow_automation_tools),
     )
     genesis_tool_execution: dict[str, Any] | None = None
+    gemini_tool_execution: dict[str, Any] | None = None
     genesis_tools_enabled = (
         os.getenv("GENESIS_ORCHESTRATOR_TOOLS_ENABLED", "").strip().lower()
         in {"1", "true", "yes", "on"}
@@ -2057,6 +2058,17 @@ def process_message(
 
         result.pop("tool_calls", None)
         result["tool_execution_results"] = general_outcomes
+        if general_outcomes:
+            executed_calls = [
+                item for item in general_outcomes
+                if isinstance(item, dict) and item.get("executed") is True
+            ]
+            gemini_tool_execution = {
+                "source": "gemini_native_function_call",
+                "status": "executed" if executed_calls else str(general_outcomes[0].get("status") or "blocked"),
+                "executed": bool(executed_calls),
+                "results": general_outcomes,
+            }
 
         mesh = orchestrator_data.get("core_mesh")
         if not isinstance(mesh, dict):
@@ -2250,7 +2262,7 @@ def process_message(
 
         "orchestrator": orchestrator_data,
 
-        "tool_execution": genesis_tool_execution or tool_execution or gemini_text_fallback,
+        "tool_execution": genesis_tool_execution or tool_execution or gemini_tool_execution or gemini_text_fallback,
         "fallback_used": bool(result.get("fallback_used") or result.get("text_only_fallback")),
         "text_only_fallback": bool(result.get("text_only_fallback")),
         "context_processing": result.get("context_processing"),
