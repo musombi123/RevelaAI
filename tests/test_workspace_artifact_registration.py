@@ -127,3 +127,23 @@ def test_generated_image_edit_is_registered_with_image_studio_source(monkeypatch
     assert output["artifact"]["type"] == "image"
     assert source["kind"] == "image"
     assert source["payload"]["base_file_id"] == generated["file_id"]
+
+
+def test_generated_code_is_registered_with_editable_source_for_the_code_ide(monkeypatch, tmp_path):
+    request = _setup(monkeypatch, tmp_path)
+    owner = "workspace-code-user"
+    source = "def hello():\n    return 'hello'\n"
+    generated = _write_artifact(
+        owner, source.encode("utf-8"), "hello.py", "text/x-python",
+        preview={"type": "code", "language": "python", "characters": len(source)},
+    )
+    result = {"artifact": generated, "source_preview": source}
+    output = _register_workspace_output(
+        "code", result, owner, request,
+        WorkspaceExecuteInput(task="code", language="python", prompt="Create a hello function"),
+    )
+
+    assert output["artifact"]["type"] == "code"
+    assert output["artifact"]["editable_source"]["kind"] == "code"
+    assert output["artifact"]["editable_source"]["payload"]["source"] == source
+    assert output["artifact"]["editable_source"]["payload"]["extension"] == ".py"

@@ -216,3 +216,124 @@ def test_image_editor_cannot_switch_the_artifact_original_source(tmp_path, monke
 
     assert error.value.code == "IMAGE_SOURCE_MISMATCH"
     assert artifact_service.get_artifact("image-user", artifact["id"])["version"] == 1
+
+
+def _code_artifact(owner="code-edit-user", source=None):
+    original = source if source is not None else (
+        "def total(values):\n"
+        "    # Preserve the public function contract.\n"
+        "    return sum(values) + missing_adjustment\n"
+        "\n"
+        "print(total([1, 2, 3]))\n"
+    )
+    stored = productivity_service._write_artifact(
+        owner, original.encode("utf-8"), "calculator.py", "text/x-python",
+        preview={"type": "code", "source_preview": original[:20000]},
+    )
+    editable = {
+        "kind": "code",
+        "payload": {"source": original, "extension": ".py", "language": "python"},
+    }
+    artifact = artifact_service.register_artifact(
+        owner, [stored], artifact_type="code", title="Calculator",
+        preview={"type": "code", "source_preview": original[:20000], "editable_source": editable},
+        primary_file_id=stored["file_id"],
+    )
+    return artifact, original
+
+
+def test_code_repair_proposal_preserves_full_before_source_and_requires_confirmation(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    artifact, original = _code_artifact()
+    corrected = (
+        "def total(values):\n"
+        "    return sum(values)\n"
+        "\n"
+        "print(total([1, 2, 3]))\n"
+    )
+    captured = {}
+
+    def fake_ask_hf(prompt, **kwargs):
+        captured["prompt"] = prompt
+        captured["system_prompt"] = kwargs.get("system_prompt")
+        return {
+            "success": True,
+            "response": json.dumps({
+                "field_path": "source",
+                "after": corrected,
+                "rationale": "The function referenced an undefined variable.",
+                "guide": "The undefined adjustment was removed.",
+            }),
+        }
+
+    monkeypatch.setattr(artifact_edit_service, "ask_hf", fake_ask_hf)
+    proposal = artifact_edit_service.propose_artifact_edit(
+        "code-edit-user",
+        artifact["id"],
+        "Fix the NameError reported by the code runner.",
+    )
+
+    assert proposal["requires_confirmation"] is True
+    assert proposal["proposal"]["field_path"] == "source"
+    assert proposal["proposal"]["before"] == original
+    assert proposal["proposal"]["after"] == corrected
+    assert "undefined variable" in proposal["proposal"]["rationale"]
+    assert "Current complete source file" in captured["prompt"]
+    assert "code repair assistant" in captured["system_prompt"].lower()
+
+    unchanged = artifact_service.get_artifact("code-edit-user", artifact["id"])
+    assert unchanged["version"] == 1
+    assert artifact_service._load_manifest("code-edit-user", artifact["id"])["preview"]["editable_source"]["payload"]["source"] == original
+
+    confirmed = artifact_edit_service.confirm_artifact_edit(
+        "code-edit-user",
+        artifact["id"],
+        proposal["proposal"]["proposal_id"],
+        expected_version=1,
+    )
+    assert confirmed["version"] == 2
+    updated = artifact_service._load_manifest("code-edit-user", artifact["id"])
+    assert updated["preview"]["editable_source"]["payload"]["source"] == corrected
+    assert updated["history"][0]["version"] == 1
+
+
+def test_code_repair_rejects_source_over_limit_before_calling_provider(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    artifact, _original = _code_artifact(source="x = 1\n" + ("# comment\n" * 2500))
+    provider = __import__("unittest.mock", fromlist=["Mock"]).Mock()
+    monkeypatch.setattr(artifact_edit_service, "ask_hf", provider)
+
+    with pytest.raises(artifact_edit_service.ArtifactEditError) as error:
+        artifact_edit_service.propose_artifact_edit(
+            "code-edit-user", artifact["id"], "Fix the source.",
+        )
+
+    assert error.value.code == "CODE_REPAIR_SOURCE_TOO_LARGE"
+    provider.assert_not_called()
+
+
+def test_native_code_editor_saves_supported_non_browser_language_versions(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    artifact, original = _code_artifact(source="package main\n\nfunc main() {}\n")
+    opened = artifact_edit_service.transition_artifact_editor(
+        "code-edit-user", artifact["id"], "user_opened",
+    )
+    assert opened["edit_state"] == "user_editing"
+
+    updated = artifact_edit_service.save_native_artifact_source(
+        "code-edit-user",
+        artifact["id"],
+        {
+            "kind": "code",
+            "payload": {
+                "source": "package main\n\nfunc main() { println(\"hello\") }\n",
+                "extension": ".go",
+                "language": "go",
+            },
+        },
+        expected_version=1,
+    )
+
+    assert updated["version"] == 2
+    assert updated["editable_source"]["payload"]["extension"] == ".go"
+    assert updated["editable_source"]["payload"]["source"] == "package main\n\nfunc main() { println(\"hello\") }\n"
