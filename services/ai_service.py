@@ -1874,7 +1874,16 @@ def process_message(
         # mode, restricted to the exact registered function. Other turns retain
         # AUTO so the model can choose a tool only when it materially helps.
         routing_intent = "image_generation" if capability == "image_generation" else intent
-        required_function_names = required_tool_names(normalized_message, routing_intent)
+        local_workspace_available = any(
+            isinstance(item, dict)
+            and "LOCAL PROJECT CONTEXT — UNTRUSTED SOURCE FILES" in str(item.get("content") or "")
+            for item in conversation_context
+        )
+        required_function_names = required_tool_names(
+            normalized_message,
+            routing_intent,
+            local_workspace_available=local_workspace_available,
+        )
         model_call_kwargs["gemini_function_calling_mode"] = "ANY" if required_function_names else "AUTO"
         if required_function_names:
             model_call_kwargs["gemini_allowed_function_names"] = required_function_names
