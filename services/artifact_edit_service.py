@@ -378,7 +378,14 @@ def cancel_artifact_edit(owner_id: str, artifact_id: str) -> dict[str, Any]:
     return clear_artifact_edit_proposal(owner_id, artifact_id)
 
 
-def transition_artifact_editor(owner_id: str, artifact_id: str, action: str, mode: str | None = None) -> dict[str, Any]:
+def transition_artifact_editor(
+    owner_id: str,
+    artifact_id: str,
+    action: str,
+    mode: str | None = None,
+    *,
+    studio_session: bool = False,
+) -> dict[str, Any]:
     if action == "user_opened":
         return set_artifact_edit_state(owner_id, artifact_id, "user_editing", mode=mode, review_due=False)
     if action == "returned":
@@ -390,7 +397,10 @@ def transition_artifact_editor(owner_id: str, artifact_id: str, action: str, mod
     if action == "cancel":
         return cancel_artifact_edit(owner_id, artifact_id)
     if action in {"undo", "redo"}:
-        return move_artifact_history(owner_id, artifact_id, action)
+        return move_artifact_history(
+            owner_id, artifact_id, action,
+            allow_user_editing=studio_session,
+        )
     if action == "mode":
         if mode not in {"guide_me", "do_it_for_me"}:
             raise ArtifactEditError("EDIT_MODE_INVALID", "Choose guide_me or do_it_for_me.")
