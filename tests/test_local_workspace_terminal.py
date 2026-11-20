@@ -16,7 +16,7 @@ def test_safe_terminal_supports_project_inspection_and_static_validation(tmp_pat
     assert "return 42" in run_safe_local_command(tmp_path, "cat src/main.py")["output"]
     assert "2:    return 42" in run_safe_local_command(tmp_path, "grep return src/main.py")["output"]
     assert run_safe_local_command(tmp_path, "validate src/main.py")["status"] == "valid"
-    assert run_safe_local_command(tmp_path, "validate src/config.json")["status"] == "unavailable"
+    assert run_safe_local_command(tmp_path, "validate src/config.json")["status"] == "valid"
 
 
 def test_safe_terminal_rejects_shell_commands_and_parent_paths(tmp_path):
