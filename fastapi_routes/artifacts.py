@@ -221,9 +221,10 @@ def _rate_limit(key: str, limit: int = 60) -> None:
 
 def _validated_upload(upload: UploadFile, content: bytes) -> tuple[str, str]:
     filename = str(upload.filename or "").replace(chr(92), "/").split("/")[-1].strip()
+    filename = "".join(char for char in filename if ord(char) >= 32 and ord(char) != 127)
     extension = Path(filename).suffix.lower()
     if not filename or extension not in _ALLOWED:
-        raise HTTPException(status_code=415, detail="Supported uploads: PDF, PNG, JPG, GIF, safe SVG, DOCX, PPTX, XLSX, CSV, TXT and Markdown.")
+        raise HTTPException(status_code=415, detail="Supported uploads: PDF, PNG, JPG, GIF, safe SVG, DOCX, PPTX, XLSX, CSV, TXT, Markdown, JavaScript, TypeScript, Python, HTML, CSS, JSON and SQL.")
     declared = str(upload.content_type or "").split(";", 1)[0].strip().lower()
     expected = _ALLOWED[extension]
     accepted_mime_types = {expected, "application/octet-stream", "text/plain"}
