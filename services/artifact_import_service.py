@@ -96,34 +96,44 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
             for paragraph in region.paragraphs
         )
         has_table = any(region.tables for region in regions)
-        has_image = any(
-            region._element.xpath(".//a:blip")
-            for region in regions
-        )
+        has_image = any(region._element.xpath(".//a:blip") for region in regions)
         if has_text or has_table or has_image:
             native_editable = False
             warnings.append("Header or footer content is not represented in the native document editor. The original is preserved in read-only mode.")
             break
 
     sections: list[dict[str, Any]] = []
-    current: dict[str, Any] = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
+    current: dict[str, Any] = {
+        "heading": "",
+        "level": 1,
+        "paragraphs": [],
+        "tables": [],
+        "blocks": [],
+    }
     parsed_paragraphs = 0
 
     def current_has_content() -> bool:
-        return bool(current["heading"] or current["paragraphs"] or current["tables"])
+        return bool(current["heading"] or current["blocks"])
 
     def finish_section() -> None:
         nonlocal current
         if current_has_content():
             sections.append(current)
-        current = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
+        current = {
+            "heading": "",
+            "level": 1,
+            "paragraphs": [],
+            "tables": [],
+            "blocks": [],
+        }
 
     for block in document.element.body.iterchildren():
         if block.tag == qn("w:p"):
             parsed_paragraphs += 1
             paragraph = Paragraph(block, document)
-            value = _bounded_text(paragraph.text, 12_000)
-            if len(str(paragraph.text or "")) > 12_000:
+            raw_value = str(paragraph.text or "")
+            value = _bounded_text(raw_value, 12_000)
+            if len(raw_value) > 12_000:
                 native_editable = False
                 warnings.append("A paragraph exceeds the 12,000-character native editor limit. The original is preserved in read-only mode.")
             if parsed_paragraphs > 2_000:
@@ -137,11 +147,13 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
                     level = max(1, min(3, int(re.search(r"\d+", style).group(0))))
                 except (AttributeError, ValueError):
                     level = 1
-                current = {"heading": value[:180], "level": level, "paragraphs": [], "tables": []}
+                current["heading"] = value[:180]
+                current["level"] = level
             else:
                 if len(current["paragraphs"]) >= 40:
                     finish_section()
                 current["paragraphs"].append(value)
+                current["blocks"].append({"type": "paragraph", "text": value})
         elif block.tag == qn("w:tbl"):
             table = Table(block, document)
             if len(table.rows) > 500 or any(
@@ -160,7 +172,9 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
             if rows:
                 if len(current["tables"]) >= 4:
                     finish_section()
-                current["tables"].append({"headers": rows[0], "rows": rows[1:]})
+                table_data = {"headers": rows[0], "rows": rows[1:]}
+                current["tables"].append(table_data)
+                current["blocks"].append({"type": "table", **table_data})
 
         if len(sections) >= 80:
             native_editable = False
@@ -173,7 +187,13 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
         warnings.append("The document exceeds the 80-section native editor limit. The original is preserved in read-only mode.")
         sections = sections[:80]
     if not sections:
-        sections = [{"heading": "", "level": 1, "paragraphs": [], "tables": []}]
+        sections = [{
+            "heading": "",
+            "level": 1,
+            "paragraphs": [],
+            "tables": [],
+            "blocks": [],
+        }]
 
     payload = {
         "title": "Imported document",
@@ -182,7 +202,7 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
         "official_metadata": {},
     }
     compatibility_warnings = [
-        "The native editor preserves paragraph text and simple tables in their original document sequence, not the full original Word layout or styling.",
+        "The native editor preserves paragraph and simple-table order, not the full original Word layout or styling.",
         *warnings,
     ]
     preview = {
