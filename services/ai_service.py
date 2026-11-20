@@ -222,9 +222,9 @@ def is_presentation_export_request(message: str) -> bool:
     later slide copy. Those words must not turn the whole presentation request
     into a standalone image-generation action.
     """
-    opening = str(message or "").strip().split("\\n", 1)[0][:700]
+    opening = str(message or "").strip().split("\n", 1)[0][:700]
     presentation = re.search(
-        r"\\b(?:power\\s*point(?:\\s+(?:presentation|deck))?|pptx|slide\\s+deck|slides?|presentation)\\b",
+        r"\b(?:power\s*point(?:\s+(?:presentation|deck))?|pptx|slide\s+deck|slides?|presentation)\b",
         opening,
         re.IGNORECASE,
     )
@@ -235,7 +235,7 @@ def is_presentation_export_request(message: str) -> bool:
     # primary deliverable is likely an image (for example, a cover image for a
     # presentation), not a PowerPoint file.
     primary_image = re.search(
-        r"\\b(?:image|picture|photo|artwork|illustration|logo|poster|banner|flyer|graphic|infographic|thumbnail)\\b",
+        r"\b(?:image|picture|photo|artwork|illustration|logo|poster|banner|flyer|graphic|infographic|thumbnail)\b",
         opening[:presentation.start()],
         re.IGNORECASE,
     )
@@ -243,7 +243,7 @@ def is_presentation_export_request(message: str) -> bool:
         return False
 
     action = re.search(
-        r"\\b(?:create|make|build|generate|prepare|produce|draft|design|assemble|compile|export|deliver|provide|need|want|like|put\\s+together)\\b",
+        r"\b(?:create|make|build|generate|prepare|produce|draft|design|assemble|compile|export|deliver|provide|need|want|like|put\s+together)\b",
         opening[:presentation.start()],
         re.IGNORECASE,
     )
