@@ -355,6 +355,38 @@ def _raster_output_record(
         preview=details, retention_seconds=7 * 86400,
     )
 
+
+def _document_text_payload(payload: dict[str, Any], *, markdown: bool) -> str:
+    """Convert the native document model to a readable TXT or Markdown file."""
+    lines: list[str] = []
+    title = str(payload.get("title") or "").strip()
+    if title:
+        lines.extend((("# " if markdown else "") + title, ""))
+    for section in (payload.get("sections") or [])[:80]:
+        heading = str(section.get("heading") or "").strip()
+        if heading:
+            level = max(1, min(3, int(section.get("level") or 1)))
+            lines.extend((("#" * level + " " if markdown else "") + heading, ""))
+        for paragraph in (section.get("paragraphs") or [])[:40]:
+            lines.extend((str(paragraph or ""), ""))
+        for table in (section.get("tables") or [])[:4]:
+            headers = [str(value or "") for value in (table.get("headers") or [])[:20]]
+            rows = [[str(value or "") for value in (row or [])[:20]] for row in (table.get("rows") or [])[:500]]
+            if not headers:
+                continue
+            if markdown:
+                lines.append("| " + " | ".join(headers) + " |")
+                lines.append("| " + " | ".join("---" for _ in headers) + " |")
+                for row in rows:
+                    padded = (row + [""] * len(headers))[:len(headers)]
+                    lines.append("| " + " | ".join(value.replace("|", "\\|").replace("\n", " ") for value in padded) + " |")
+            else:
+                lines.append("\t".join(headers))
+                for row in rows:
+                    lines.append("\t".join((row + [""] * len(headers))[:len(headers)]))
+            lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
 def _render_new_version(
     owner_id: str,
     artifact_id: str,
@@ -421,15 +453,36 @@ def _render_new_version(
         payload = source
         if preview_source.get("images_embedded"):
             raise ArtifactEditError("EMBEDDED_ASSET_EDIT_UNSUPPORTED", "This document includes embedded image assets that this edit pipeline cannot yet preserve. No changes were applied.", 409)
-        result = create_word_document(owner_id, {
-            "title": str(payload.get("title") or title),
-            "sections": payload.get("sections") or [],
-            "document_style": payload.get("document_style") or "standard",
-            "official_metadata": payload.get("official_metadata") or {},
-        })
-        records = list(result.get("files") or [])
-        primary_file_id = str((result.get("primary") or {}).get("file_id") or "")
-        new_preview = dict(result.get("preview") or {})
+        source_extension = str(payload.get("extension") or "").lower()
+        original_format = str(manifest.get("primary_format") or "").upper()
+        if source_extension in {".txt", ".md"} or original_format in {"TXT", "MD"}:
+            extension = source_extension if source_extension in {".txt", ".md"} else ".md" if original_format == "MD" else ".txt"
+            markdown = extension == ".md"
+            content = _document_text_payload(payload, markdown=markdown).encode("utf-8")
+            mime = "text/markdown" if markdown else "text/plain"
+            editable = {"kind": "document", "payload": payload}
+            record = _write_artifact(
+                owner_id, content, _safe_name(str(payload.get("title") or title), extension), mime,
+                preview={"type": "document", "title": str(payload.get("title") or title), "sections": payload.get("sections") or [], "editable_source": editable},
+                retention_seconds=7 * 86400,
+            )
+            records = [record]
+            primary_file_id = str(record.get("file_id") or "")
+            new_preview = {
+                "type": "document", "title": str(payload.get("title") or title),
+                "sections": payload.get("sections") or [], "editable_source": editable,
+                "compatibility": {"level": "editable", "warnings": []},
+            }
+        else:
+            result = create_word_document(owner_id, {
+                "title": str(payload.get("title") or title),
+                "sections": payload.get("sections") or [],
+                "document_style": payload.get("document_style") or "standard",
+                "official_metadata": payload.get("official_metadata") or {},
+            })
+            records = list(result.get("files") or [])
+            primary_file_id = str((result.get("primary") or {}).get("file_id") or "")
+            new_preview = dict(result.get("preview") or {})
     elif kind == "slide_deck":
         if preview_source.get("images_embedded"):
             raise ArtifactEditError("EMBEDDED_ASSET_EDIT_UNSUPPORTED", "This slide deck includes embedded images that this edit pipeline cannot yet preserve. No changes were applied.", 409)
@@ -651,6 +704,16 @@ def export_artifact_format(
                 "document_style": payload.get("document_style") or "standard",
                 "official_metadata": payload.get("official_metadata") or {},
             })
+        elif kind == "document" and requested in {"TXT", "MD"}:
+            markdown = requested == "MD"
+            extension = ".md" if markdown else ".txt"
+            content = _document_text_payload(payload, markdown=markdown).encode("utf-8")
+            mime = "text/markdown" if markdown else "text/plain"
+            record = _write_artifact(
+                owner_id, content, _safe_name(str(payload.get("title") or title), extension), mime,
+                preview={"type": "document", "title": str(payload.get("title") or title), "sections": payload.get("sections") or []},
+                retention_seconds=7 * 86400,
+            )
         elif kind == "spreadsheet" and requested == "XLSX":
             record = create_spreadsheet(owner_id, {
                 "title": str(payload.get("title") or title),
