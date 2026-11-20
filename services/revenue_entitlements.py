@@ -63,9 +63,11 @@ def check_entitlement(
     hub: str,
     feature: str,
     timeout_seconds: float = _TIMEOUT_SECONDS,
+    request_id: str | None = None,
 ) -> tuple[dict | None, JSONResponse | None]:
     """Return a verified central entitlement or a safe, structured HTTP error."""
     token = str(authorization or "").strip()
+    trace_id = str(request_id or "").strip()[:160] or "none"
     if not token.startswith("Bearer ") or not token[7:].strip():
         return None, _verification_error(
             "ENTITLEMENT_AUTHENTICATION_REQUIRED",
@@ -87,7 +89,7 @@ def check_entitlement(
         or parsed.fragment
         or (parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1"})
     ):
-        logger.error("Entitlement verification failed: invalid backend URL | hub=%s feature=%s", hub, feature)
+        logger.error("Entitlement verification failed: invalid backend URL | hub=%s feature=%s request_id=%s", hub, feature, trace_id)
         return None, _verification_error(
             "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
             "Premium access could not be verified because the entitlement gateway is not configured correctly.",
@@ -122,8 +124,8 @@ def check_entitlement(
                     retry_after = 0.0
                 delay = min(1.5, max(backoff * (2 ** (attempt - 1)), retry_after))
                 logger.warning(
-                    "Entitlement gateway transient response; retrying | hub=%s feature=%s status=%s attempt=%s/%s",
-                    hub, feature, last_status, attempt, max_attempts,
+                    "Entitlement gateway transient response; retrying | hub=%s feature=%s status=%s attempt=%s/%s request_id=%s",
+                    hub, feature, last_status, attempt, max_attempts, trace_id,
                 )
                 time.sleep(delay)
                 continue
@@ -132,8 +134,8 @@ def check_entitlement(
             last_error = type(exc).__name__
             if attempt < max_attempts:
                 logger.warning(
-                    "Entitlement gateway request failed; retrying | hub=%s feature=%s error=%s attempt=%s/%s",
-                    hub, feature, last_error, attempt, max_attempts,
+                    "Entitlement gateway request failed; retrying | hub=%s feature=%s error=%s attempt=%s/%s request_id=%s",
+                    hub, feature, last_error, attempt, max_attempts, trace_id,
                 )
                 time.sleep(min(1.5, backoff * (2 ** (attempt - 1))))
                 continue
@@ -143,8 +145,8 @@ def check_entitlement(
     elapsed_ms = int((time.monotonic() - started) * 1000)
     if response is None:
         logger.error(
-            "Entitlement verification unavailable after retries | hub=%s feature=%s attempts=%s elapsed_ms=%s error=%s",
-            hub, feature, max_attempts, elapsed_ms, last_error or "request_failed",
+            "Entitlement verification unavailable after retries | hub=%s feature=%s attempts=%s elapsed_ms=%s error=%s request_id=%s",
+            hub, feature, max_attempts, elapsed_ms, last_error or "request_failed", trace_id,
         )
         return None, _verification_error(
             "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
@@ -154,7 +156,7 @@ def check_entitlement(
         )
 
     if 300 <= last_status < 400:
-        logger.error("Entitlement gateway redirect rejected | hub=%s feature=%s status=%s", hub, feature, last_status)
+        logger.error("Entitlement gateway redirect rejected | hub=%s feature=%s status=%s request_id=%s", hub, feature, last_status, trace_id)
         return None, _verification_error(
             "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
             "The entitlement gateway returned an unexpected redirect. No protected operation was started.",
@@ -171,8 +173,8 @@ def check_entitlement(
         )
     if last_status != 200:
         logger.error(
-            "Entitlement gateway unavailable | hub=%s feature=%s status=%s attempts=%s elapsed_ms=%s",
-            hub, feature, last_status, attempt, elapsed_ms,
+            "Entitlement gateway unavailable | hub=%s feature=%s status=%s attempts=%s elapsed_ms=%s request_id=%s",
+            hub, feature, last_status, attempt, elapsed_ms, trace_id,
         )
         return None, _verification_error(
             "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
@@ -186,7 +188,7 @@ def check_entitlement(
     except (ValueError, TypeError):
         payload = None
     if not isinstance(payload, dict) or payload.get("success") is not True or type(payload.get("allowed")) is not bool:
-        logger.error("Entitlement gateway returned an invalid contract | hub=%s feature=%s", hub, feature)
+        logger.error("Entitlement gateway returned an invalid contract | hub=%s feature=%s request_id=%s", hub, feature, trace_id)
         return None, _verification_error(
             "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
             "The entitlement gateway returned an invalid response. No protected operation was started.",
@@ -195,7 +197,7 @@ def check_entitlement(
         )
 
     if payload["allowed"] is not True:
-        logger.info("Entitlement denied | hub=%s feature=%s tier=%s", hub, feature, payload.get("tier", "free"))
+        logger.info("Entitlement denied | hub=%s feature=%s tier=%s request_id=%s", hub, feature, payload.get("tier", "free"), trace_id)
         feature_labels = {
             "image_generation": "image generation",
             "document_analysis": "document analysis",
@@ -227,7 +229,7 @@ def check_entitlement(
         )
 
     logger.info(
-        "Entitlement verified | hub=%s feature=%s tier=%s attempts=%s elapsed_ms=%s",
-        hub, feature, payload.get("tier", "unknown"), attempt, elapsed_ms,
+        "Entitlement verified | hub=%s feature=%s tier=%s attempts=%s elapsed_ms=%s request_id=%s",
+        hub, feature, payload.get("tier", "unknown"), attempt, elapsed_ms, trace_id,
     )
     return payload, None
