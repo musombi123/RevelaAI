@@ -113,7 +113,7 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
             for region in (section.header, section.footer, section.first_page_header, section.first_page_footer, section.even_page_header, section.even_page_footer)
             for paragraph in region.paragraphs
         ) or any(
-            region.inline_shapes
+            region._element.xpath(".//a:blip")
             for region in (section.header, section.footer, section.first_page_header, section.first_page_footer, section.even_page_header, section.even_page_footer)
         ):
             native_editable = False
