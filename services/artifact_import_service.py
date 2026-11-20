@@ -303,31 +303,40 @@ def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, 
 
         with Image.open(io.BytesIO(content)) as image:
             width, height = image.size
-            if width < 1 or height < 1 or width > 8192 or height > 8192 or width * height > 40_000_000:
-                raise ValueError("Raster images must be no larger than 8192 × 8192 pixels or 40 megapixels.")
-            image.verify()
+            dimensions_supported = (
+                width >= 1 and height >= 1
+                and width <= 8192 and height <= 8192
+                and width * height <= 40_000_000
+            )
+            if dimensions_supported:
+                image.verify()
         kind = "image"
-        transform = {
-            "rotation": 0,
-            "brightness": 100,
-            "contrast": 100,
-            "saturation": 100,
-            "grayscale": 0,
-            "flip_x": False,
-            "flip_y": False,
-        }
-        payload = {
-            "extension": extension,
-            "width": width,
-            "height": height,
-            "transform": transform,
-        }
-        preview.update({
-            "type": "image",
-            "width": width,
-            "height": height,
-            "compatibility": {"level": "editable", "warnings": ["The native image editor supports rotation, mirroring, grayscale, brightness, contrast and saturation. Layer-based composition and crop tools are not included in this release."]},
-        })
+        preview.update({"type": "image", "width": width, "height": height})
+        if dimensions_supported:
+            transform = {
+                "rotation": 0,
+                "brightness": 100,
+                "contrast": 100,
+                "saturation": 100,
+                "grayscale": 0,
+                "flip_x": False,
+                "flip_y": False,
+            }
+            payload = {
+                "extension": extension,
+                "width": width,
+                "height": height,
+                "transform": transform,
+            }
+            preview["compatibility"] = {
+                "level": "editable",
+                "warnings": ["The native image editor supports rotation, mirroring, grayscale, brightness, contrast and saturation. Layer-based composition and crop tools are not included in this release."],
+            }
+        else:
+            preview["compatibility"] = {
+                "level": "read_only",
+                "warnings": ["This raster image exceeds the native editor's 8192 × 8192 pixel or 40 megapixel limit. The original is preserved for preview and download."],
+            }
     elif extension in {".gif", ".svg"}:
         kind = "image"
         preview.update({"type": "image", "compatibility": {"level": "preview", "warnings": ["This image format is available for preview and original download. Native editing is limited to PNG and JPEG images in this release."]}})
