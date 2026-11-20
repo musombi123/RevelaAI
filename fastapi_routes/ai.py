@@ -437,7 +437,6 @@ def _ai_sync(
                 authorization,
                 hub="smart_ai",
                 feature="automation",
-                timeout_seconds=1.0,
             )
             if tool_entitlement_error is not None:
                 return tool_entitlement_error
