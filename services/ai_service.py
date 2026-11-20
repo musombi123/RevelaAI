@@ -215,6 +215,41 @@ IMAGE_ACTION_RE = re.compile(
 )
 
 
+def is_presentation_export_request(message: str) -> bool:
+    """Identify a presentation as the primary deliverable before scanning its contents.
+
+    A deck brief can mention image generation, diagrams, artwork or posters in
+    later slide copy. Those words must not turn the whole presentation request
+    into a standalone image-generation action.
+    """
+    opening = str(message or "").strip().split("\\n", 1)[0][:700]
+    presentation = re.search(
+        r"\\b(?:power\\s*point(?:\\s+(?:presentation|deck))?|pptx|slide\\s+deck|slides?|presentation)\\b",
+        opening,
+        re.IGNORECASE,
+    )
+    if not presentation:
+        return False
+
+    # When an image/design object appears before the presentation noun, the
+    # primary deliverable is likely an image (for example, a cover image for a
+    # presentation), not a PowerPoint file.
+    primary_image = re.search(
+        r"\\b(?:image|picture|photo|artwork|illustration|logo|poster|banner|flyer|graphic|infographic|thumbnail)\\b",
+        opening[:presentation.start()],
+        re.IGNORECASE,
+    )
+    if primary_image:
+        return False
+
+    action = re.search(
+        r"\\b(?:create|make|build|generate|prepare|produce|draft|design|assemble|compile|export|deliver|provide|need|want|like|put\\s+together)\\b",
+        opening[:presentation.start()],
+        re.IGNORECASE,
+    )
+    return bool(action)
+
+
 def detect_capability(
     message: str,
     intent: str = "general",
@@ -235,6 +270,11 @@ def detect_capability(
     normalized_intent = str(
         intent or ""
     ).strip().lower()
+
+    # Presentation content may describe image generation or diagrams. Resolve
+    # the primary deliverable before honouring a broad visual intent label.
+    if is_presentation_export_request(normalized):
+        return "text"
 
     # -----------------------------------------------------
     # Explicit intent from upstream router
