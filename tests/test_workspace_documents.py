@@ -204,3 +204,89 @@ def test_word_and_pdf_deliverables_are_not_inferred_as_powerpoint():
     assert word.format == "word"
     assert workspace._task_for(pdf) == "document"
     assert pdf.format == "word"
+
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected_task", "expected_format", "expected_language", "expected_image_format"),
+    [
+        ("Create a Word document as .docx", "document", "word", "", ""),
+        ("Export this report as .pdf", "document", "pdf", "", ""),
+        ("Generate presentation slides as .pptx", "document", "powerpoint", "", ""),
+        ("Create an Excel workbook as .xlsx", "document", "spreadsheet", "", ""),
+        ("Export this table as .csv", "document", "csv", "", ""),
+        ("Create a Markdown guide as .md", "document", "markdown", "", ""),
+        ("Create a plain text file as .txt", "document", "text", "", ""),
+        ("Generate source code as .json", "code", "word", "json", ""),
+        ("Generate a poster as .svg", "image", "word", "", "svg"),
+        ("Generate an image as .jpg", "image", "word", "", "jpg"),
+        ("Create a promotional poster as .pdf", "image", "pdf", "", "pdf"),
+    ],
+)
+def test_workspace_infers_requested_export_extension(
+    prompt, expected_task, expected_format, expected_language, expected_image_format
+):
+    body = workspace.WorkspaceExecuteInput(task="auto", prompt=prompt)
+    assert workspace._task_for(body) == expected_task
+    assert body.format == expected_format
+    assert body.language == expected_language
+    assert body.image_options.get("output_format", "") == expected_image_format
+
+
+def test_explicit_code_task_is_not_overridden_by_default_word_format():
+    body = workspace.WorkspaceExecuteInput(task="code", prompt="Generate Python source.")
+    assert workspace._task_for(body) == "code"
+
+
+def test_unsupported_legacy_export_extension_is_rejected_without_substitution():
+    from fastapi import HTTPException
+
+    body = workspace.WorkspaceExecuteInput(
+        task="auto",
+        prompt="Export this official report as .doc",
+    )
+    with pytest.raises(HTTPException) as exc:
+        workspace._task_for(body)
+    assert exc.value.status_code == 415
+    assert exc.value.detail["code"] == "EXPORT_FORMAT_NOT_SUPPORTED"
+    assert exc.value.detail["extension"] == ".doc"
+
+
+def test_plain_text_export_creates_a_real_txt_file_without_markdown(monkeypatch):
+    from types import SimpleNamespace
+
+    body = workspace.WorkspaceExecuteInput(
+        task="document",
+        format="text",
+        title="RevelaAI quick guide",
+        prompt="Create a plain text guide explaining RevelaAI.",
+    )
+    captured = {}
+
+    def generate(prompt, **kwargs):
+        captured["prompt"] = prompt
+        return "RevelaAI Guide\\nUse the right tool.", {"provider": "fixture"}
+
+    def write_artifact(owner_id, content, filename, mime_type, **kwargs):
+        captured["content"] = content.decode("utf-8")
+        return {
+            "filename": filename,
+            "mime_type": mime_type,
+            "download_url": "/api/files/guide",
+            "file_id": "a" * 32,
+        }
+
+    monkeypatch.setattr(workspace, "_guardian_model_text", generate)
+    monkeypatch.setattr(workspace, "_write_artifact", write_artifact)
+    result = workspace._document_task(
+        body,
+        "user-1",
+        SimpleNamespace(base_url="https://revelaai.example.test/"),
+    )
+
+    assert result["format"] == "text"
+    assert result["artifact"]["filename"] == "RevelaAI-quick-guide.txt"
+    assert result["artifact"]["mime_type"] == "text/plain"
+    assert result["verification"]["file_created"] is True
+    assert "Do not use Markdown" in captured["prompt"]
+    assert captured["content"].startswith("RevelaAI Guide")
