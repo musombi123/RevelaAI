@@ -44,6 +44,7 @@ def _verification_error(
     legacy_code: str | None = None,
     status_code: int = 503,
     attempts: int | None = None,
+    request_id: str | None = None,
 ) -> JSONResponse:
     body = {
         "status": "error",
@@ -54,6 +55,8 @@ def _verification_error(
     }
     if attempts is not None:
         body["attempts"] = attempts
+    if request_id:
+        body["request_id"] = str(request_id)[:160]
     return JSONResponse(body, status_code=status_code)
 
 
@@ -74,6 +77,7 @@ def check_entitlement(
             "Sign in with a valid RevelaCode session before using this capability.",
             legacy_code="premium_login_required",
             status_code=401,
+            request_id=trace_id,
         )
 
     # Read the environment at call time as well as the imported default. This
@@ -94,6 +98,7 @@ def check_entitlement(
             "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
             "Premium access could not be verified because the entitlement gateway is not configured correctly.",
             legacy_code="revenue_gateway_not_configured",
+            request_id=trace_id,
         )
 
     timeout = max(0.25, min(15.0, float(timeout_seconds)))
@@ -153,6 +158,7 @@ def check_entitlement(
             "Premium access could not be verified after retrying the entitlement service. No protected operation was started.",
             legacy_code="revenue_entitlement_unavailable",
             attempts=max_attempts,
+            request_id=trace_id,
         )
 
     if 300 <= last_status < 400:
@@ -162,6 +168,7 @@ def check_entitlement(
             "The entitlement gateway returned an unexpected redirect. No protected operation was started.",
             legacy_code="revenue_redirect_rejected",
             attempts=attempt,
+            request_id=trace_id,
         )
     if last_status in {401, 403}:
         return None, _verification_error(
@@ -170,6 +177,7 @@ def check_entitlement(
             legacy_code="premium_authentication_required",
             status_code=last_status,
             attempts=attempt,
+            request_id=trace_id,
         )
     if last_status != 200:
         logger.error(
@@ -181,6 +189,7 @@ def check_entitlement(
             "Premium access could not be verified. No protected operation was started.",
             legacy_code="revenue_entitlement_unavailable",
             attempts=attempt,
+            request_id=trace_id,
         )
 
     try:
@@ -194,6 +203,7 @@ def check_entitlement(
             "The entitlement gateway returned an invalid response. No protected operation was started.",
             legacy_code="invalid_revenue_entitlement_response",
             attempts=attempt,
+            request_id=trace_id,
         )
 
     if payload["allowed"] is not True:
@@ -215,6 +225,7 @@ def check_entitlement(
                 "code": "premium_entitlement_required",
                 "error_code": "ENTITLEMENT_DENIED",
                 "stage": "entitlement_verification",
+                "request_id": trace_id,
                 "message": f"Start your one-time 30-day {hub_label} trial or subscribe to enable {feature_label}.",
                 "entitlement": {
                     "hub": hub,
