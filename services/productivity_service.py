@@ -8,7 +8,9 @@ import hashlib
 import io
 import hmac
 import json
+import logging
 import os
+import tempfile
 import re
 import secrets
 import time
@@ -35,11 +37,39 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Image as PDFImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle, PageBreak
 
+logger = logging.getLogger("revelaai.productivity")
+
+
+def _prepare_storage_root(path: Path) -> Path:
+    root = path.expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    if not os.access(root, os.W_OK | os.X_OK):
+        raise PermissionError(f"Productivity storage directory is not writable: {root}")
+    return root
+
 
 def storage_root() -> Path:
-    root = Path(os.getenv("REVELAAI_PRODUCTIVITY_DIR", "/tmp/revelaai-productivity")).resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    """Return a writable artifact root, falling back safely when a configured mount is absent.
+
+    Render Free services do not support persistent disks. The fallback keeps exports
+    operational on ephemeral storage; deployments that need durable artifacts must
+    configure REVELAAI_PRODUCTIVITY_DIR to a writable persistent-disk mount path.
+    """
+    configured = os.getenv("REVELAAI_PRODUCTIVITY_DIR", "").strip()
+    fallback = Path(tempfile.gettempdir()) / "revelaai-productivity"
+
+    if configured:
+        try:
+            return _prepare_storage_root(Path(configured))
+        except (OSError, RuntimeError) as exc:
+            logger.warning(
+                "Configured productivity storage is unavailable | path=%s | error_type=%s | using_ephemeral_fallback=%s",
+                configured,
+                type(exc).__name__,
+                fallback,
+            )
+
+    return _prepare_storage_root(fallback)
 
 
 def _signing_key() -> bytes:
