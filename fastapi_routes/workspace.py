@@ -481,15 +481,32 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
     if task == "image":
         return result
     if task == "document":
+        output_format = str(result.get("format") or "").lower()
+        artifact_type = {
+            "powerpoint": "slide_deck",
+            "spreadsheet": "spreadsheet",
+            "csv": "spreadsheet",
+        }.get(output_format, "document")
+
         documents = result.get("documents")
         if isinstance(documents, list) and len(documents) > 1 and all(_stored_file(item) for item in documents):
-            manifests = [register([item], "document", str(item.get("filename") or "RevelaAI document"), result.get("preview"), item) for item in documents]
-            manifests = [item for item in manifests if item]
+            manifests = []
+            for index, item in enumerate(documents):
+                item_preview = item.get("preview") if isinstance(item.get("preview"), dict) else result.get("preview")
+                item_title = str(
+                    (item_preview or {}).get("title")
+                    or item.get("filename")
+                    or ("RevelaAI document " + str(index + 1))
+                )
+                manifest = register([item], artifact_type, item_title, item_preview, item)
+                if manifest:
+                    manifests.append(manifest)
             if manifests:
                 result["artifact"] = manifests[0]
                 result["documents"] = manifests
                 result["additional_files"] = manifests[1:]
             return result
+
         primary = result.get("artifact")
         records = [primary] if _stored_file(primary) else []
         extras = result.get("additional_files")
@@ -499,8 +516,61 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         if _stored_file(preview_file):
             records.append(preview_file)
         if records:
-            artifact_type = "slide_deck" if body.format == "powerpoint" else "document"
-            manifest = register(records, artifact_type, str(body.title or (primary or {}).get("filename") or "RevelaAI document"), result.get("preview"), primary if _stored_file(primary) else records[0])
+            preview = result.get("preview") if isinstance(result.get("preview"), dict) else (
+                primary.get("preview") if isinstance(primary, dict) and isinstance(primary.get("preview"), dict) else None
+            )
+
+            if output_format == "markdown" and isinstance(result.get("content"), str):
+                sections = markdown_to_sections(result["content"])
+                preview = {
+                    "type": "document",
+                    "title": str(body.title or (primary or {}).get("filename") or "RevelaAI document"),
+                    "sections": sections,
+                    "compatibility": {"level": "editable", "warnings": []},
+                    "editable_source": {
+                        "kind": "document",
+                        "payload": {
+                            "title": str(body.title or "RevelaAI document"),
+                            "sections": sections,
+                            "document_style": "standard",
+                            "official_metadata": {},
+                        },
+                    },
+                }
+
+            if output_format == "csv" and isinstance(preview, dict):
+                editable = preview.get("editable_source")
+                csv_payload = editable.get("payload") if isinstance(editable, dict) and editable.get("kind") == "csv" else None
+                if isinstance(csv_payload, dict):
+                    sheet = {
+                        "name": "Sheet1",
+                        "headers": csv_payload.get("headers") or [],
+                        "rows": csv_payload.get("rows") or [],
+                    }
+                    spreadsheet_payload = {
+                        "title": str(csv_payload.get("title") or body.title or "RevelaAI data"),
+                        "sheets": [sheet],
+                    }
+                    preview = {
+                        **preview,
+                        "type": "table",
+                        "sheets": [{
+                            "sheet": "Sheet1",
+                            "rows": [sheet["headers"], *sheet["rows"][:30]],
+                        }],
+                        "editable_source": {
+                            "kind": "spreadsheet",
+                            "payload": spreadsheet_payload,
+                        },
+                    }
+
+            manifest = register(
+                records,
+                artifact_type,
+                str(body.title or (primary or {}).get("filename") or "RevelaAI document"),
+                preview,
+                primary if _stored_file(primary) else records[0],
+            )
             if manifest:
                 result["artifact"] = manifest
                 result["format_downloads"] = manifest.get("format_downloads", {})
@@ -508,8 +578,59 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
     if task in {"image_edit", "code", "ui_design"}:
         primary = result.get("artifact")
         if _stored_file(primary):
-            kind = "image" if task == "image_edit" else "other"
-            manifest = register([primary], kind, str(body.title or primary.get("filename") or "RevelaAI file"), primary.get("preview"), primary)
+            if task == "image_edit":
+                kind = "image"
+                preview = dict(primary.get("preview") or {})
+                extension = "." + str(primary.get("filename") or "image.png").rsplit(".", 1)[-1].lower()
+                if extension in {".png", ".jpg", ".jpeg"}:
+                    preview.update({
+                        "type": "image",
+                        "editable_source": {
+                            "kind": "image",
+                            "payload": {
+                                "base_file_id": str(primary.get("file_id") or ""),
+                                "extension": extension,
+                                "width": preview.get("width"),
+                                "height": preview.get("height"),
+                                "transform": {
+                                    "rotation": 0,
+                                    "brightness": 100,
+                                    "contrast": 100,
+                                    "saturation": 100,
+                                    "grayscale": 0,
+                                    "flip_x": False,
+                                    "flip_y": False,
+                                },
+                            },
+                        },
+                        "compatibility": {
+                            "level": "editable",
+                            "warnings": ["This generated image is the preserved source for subsequent non-destructive adjustments."],
+                        },
+                    })
+            else:
+                kind = "code"
+                filename = str(primary.get("filename") or "revelaai-source.txt")
+                extension = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ".txt"
+                if extension not in {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql", ".txt"}:
+                    extension = ".txt"
+                source = str(result.get("source_preview") or "")[:400000]
+                language = str(body.language or extension.lstrip("."))[:24]
+                preview = {
+                    **(primary.get("preview") if isinstance(primary.get("preview"), dict) else {}),
+                    "type": "code",
+                    "language": language,
+                    "source_preview": source[:20000],
+                    "editable_source": {
+                        "kind": "code",
+                        "payload": {"source": source, "extension": extension, "language": language},
+                    },
+                }
+            manifest = register(
+                [primary], kind,
+                str(body.title or primary.get("filename") or "RevelaAI file"),
+                preview, primary,
+            )
             if manifest:
                 result["artifact"] = manifest
         return result
@@ -517,7 +638,30 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         for field, kind in (("workbook", "spreadsheet"), ("chart", "image")):
             item = result.get(field)
             if _stored_file(item):
-                manifest = register([item], kind, str(body.title or item.get("filename") or "RevelaAI analysis"), item.get("preview"), item)
+                preview = item.get("preview") if isinstance(item.get("preview"), dict) else {}
+                if kind == "image":
+                    preview = dict(preview)
+                    extension = "." + str(item.get("filename") or "chart.png").rsplit(".", 1)[-1].lower()
+                    if extension in {".png", ".jpg", ".jpeg"}:
+                        preview.update({
+                            "type": "image",
+                            "editable_source": {
+                                "kind": "image",
+                                "payload": {
+                                    "base_file_id": str(item.get("file_id") or ""),
+                                    "extension": extension,
+                                    "width": preview.get("width"),
+                                    "height": preview.get("height"),
+                                    "transform": {
+                                        "rotation": 0, "brightness": 100,
+                                        "contrast": 100, "saturation": 100,
+                                        "grayscale": 0, "flip_x": False, "flip_y": False,
+                                    },
+                                },
+                            },
+                            "compatibility": {"level": "editable", "warnings": ["Chart image adjustments are non-destructive; chart data remains in the accompanying workbook."]},
+                        })
+                manifest = register([item], kind, str(body.title or item.get("filename") or "RevelaAI analysis"), preview, item)
                 if manifest:
                     result[field] = manifest
         return result
@@ -526,7 +670,7 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         preview_file = result.get("document_preview")
         records = [item for item in (document, preview_file) if _stored_file(item)]
         if records:
-            manifest = register(records, "document", str(body.title or "RevelaAI campaign"), result.get("campaign"), document if _stored_file(document) else records[0])
+            manifest = register(records, "document", str(body.title or "RevelaAI campaign"), result.get("document_source") or result.get("campaign"), document if _stored_file(document) else records[0])
             if manifest:
                 result["document"] = manifest
                 result["document_preview"] = manifest.get("format_downloads", {}).get("PDF")
@@ -900,6 +1044,7 @@ def _promotion_task(body: WorkspaceExecuteInput, user_id: str, request: Request)
         "task": "promotion", "campaign": campaign,
         "document": _download_url(request, doc["primary"]),
         "document_preview": _download_url(request, doc["preview_file"]),
+        "document_source": doc.get("preview"),
         "poster": poster, "provider": provider,
         "verification": {"required_copy_fields_present": True, "unsupported_factual_claims_prohibited": True},
     }

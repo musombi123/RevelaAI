@@ -148,3 +148,71 @@ def test_artifact_without_source_fails_safely(tmp_path, monkeypatch):
     with pytest.raises(artifact_edit_service.ArtifactEditError) as error:
         artifact_edit_service.propose_artifact_edit("edit-user", artifact["id"], "Rename the function")
     assert error.value.code == "ARTIFACT_SOURCE_NOT_EDITABLE"
+
+
+def test_plain_text_and_markdown_renderers_preserve_document_sections_and_tables():
+    payload = {
+        "title": "Project brief",
+        "sections": [{
+            "heading": "Overview",
+            "level": 2,
+            "paragraphs": ["A clear introduction."],
+            "tables": [{"headers": ["Item", "Value"], "rows": [["Users", "120"]]}],
+        }],
+    }
+
+    markdown = artifact_edit_service._document_text_payload(payload, markdown=True)
+    plain_text = artifact_edit_service._document_text_payload(payload, markdown=False)
+
+    assert "# Project brief" in markdown
+    assert "## Overview" in markdown
+    assert "| Item | Value |" in markdown
+    assert "| Users | 120 |" in markdown
+    assert "Project brief" in plain_text
+    assert "Overview" in plain_text
+    assert "Item\tValue" in plain_text
+    assert "Users\t120" in plain_text
+
+
+def test_image_editor_cannot_switch_the_artifact_original_source(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    original = productivity_service._write_artifact(
+        "image-user", b"original-image", "banner.png", "image/png",
+    )
+    source = {
+        "kind": "image",
+        "payload": {
+            "base_file_id": original["file_id"],
+            "extension": ".png",
+            "width": 20,
+            "height": 20,
+            "transform": {
+                "rotation": 0,
+                "brightness": 100,
+                "contrast": 100,
+                "saturation": 100,
+                "grayscale": 0,
+                "flip_x": False,
+                "flip_y": False,
+            },
+        },
+    }
+    artifact = artifact_service.register_artifact(
+        "image-user", [original], artifact_type="image", title="Banner",
+        preview={"type": "image", "editable_source": source},
+        primary_file_id=original["file_id"],
+        source="uploaded",
+    )
+    artifact_service.set_artifact_edit_state("image-user", artifact["id"], "user_editing")
+
+    tampered = {
+        **source,
+        "payload": {**source["payload"], "base_file_id": "0" * 32},
+    }
+    with pytest.raises(artifact_edit_service.ArtifactEditError) as error:
+        artifact_edit_service.save_native_artifact_source(
+            "image-user", artifact["id"], tampered, expected_version=1,
+        )
+
+    assert error.value.code == "IMAGE_SOURCE_MISMATCH"
+    assert artifact_service.get_artifact("image-user", artifact["id"])["version"] == 1

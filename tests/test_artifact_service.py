@@ -95,3 +95,31 @@ def test_listing_is_limited_and_only_returns_owners_artifacts(tmp_path, monkeypa
         )
     assert len(artifact_service.list_artifacts("user-4", 2)) == 2
     assert artifact_service.list_artifacts("user-other") == []
+
+
+def test_abandoned_studio_edit_lease_expires_and_releases_artifact(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    stored = productivity_service._write_artifact(
+        "studio-user", b"hello", "notes.txt", "text/plain",
+    )
+    artifact = artifact_service.register_artifact(
+        "studio-user", [stored], artifact_type="document", title="Notes",
+    )
+
+    opened = artifact_service.set_artifact_edit_state(
+        "studio-user", artifact["id"], "user_editing",
+    )
+    assert opened["edit_state"] == "user_editing"
+    manifest = artifact_service._load_manifest("studio-user", artifact["id"])
+    assert manifest["edit_expires_at"] > int(time.time())
+
+    manifest["edit_expires_at"] = int(time.time()) - 1
+    artifact_service._atomic_json(
+        artifact_service._manifest_path("studio-user", artifact["id"]),
+        manifest,
+    )
+
+    recovered = artifact_service.get_artifact("studio-user", artifact["id"])
+    assert recovered["edit_state"] == "idle"
+    assert recovered["review_due"] is True
+    assert artifact_service._load_manifest("studio-user", artifact["id"])["edit_expires_at"] is None
