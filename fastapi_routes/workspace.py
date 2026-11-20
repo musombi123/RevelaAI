@@ -193,7 +193,7 @@ _PRESENTATION_REQUEST_RE = re.compile(
     re.IGNORECASE,
 )
 _PRESENTATION_CREATION_RE = re.compile(
-    r"\b(?:create|make|build|generate|prepare|draft|produce|design|export|turn|convert|save|write)\b",
+    r"\b(?:create|make|build|generate|prepare|draft|produce|design|export|turn|convert|save|write|need|want|require|download|provide|deliver|attach|give)\b",
     re.IGNORECASE,
 )
 
