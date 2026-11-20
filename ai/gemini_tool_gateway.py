@@ -19,6 +19,7 @@ from typing import Any
 from ai.usect_zero_tools import TOOL_CATALOG as ZERO_TOOL_CATALOG, execute_tool as execute_zero_tool, select_tool_for_message
 from ai.tool_registry import _gemini_schema_subset
 from ai.context_guardian_adapters import prepare_tool_workload
+from ai.workspace_tool_adapters import WORKSPACE_TOOL_DECLARATIONS, required_tool_names, _dispatch_workspace_tool
 
 MAX_TOOL_CALLS_PER_TURN = 3
 MAX_ARGUMENT_BYTES = 24_000
@@ -292,7 +293,7 @@ def gemini_tool_declarations(
         "revelaai_build_civilian_prototype",
         *privileged,
     }
-    source_declarations = list(GENERAL_TOOL_DECLARATIONS) + list(ZERO_DECLARATIONS)
+    source_declarations = list(GENERAL_TOOL_DECLARATIONS) + list(WORKSPACE_TOOL_DECLARATIONS) + list(ZERO_DECLARATIONS)
     declarations: list[dict[str, Any]] = []
     for item in source_declarations:
         name = str(item.get("name") or "")
@@ -330,7 +331,7 @@ def gemini_tool_declarations(
 
 def is_gateway_tool(name: str) -> bool:
     value = str(name or "")
-    return value in {item["name"] for item in GENERAL_TOOL_DECLARATIONS} or value in ZERO_BY_NAME
+    return value in {item["name"] for item in GENERAL_TOOL_DECLARATIONS} or value in {item["name"] for item in WORKSPACE_TOOL_DECLARATIONS} or value in ZERO_BY_NAME
 
 
 def _mark(core: str, operation: str, status: str) -> None:
@@ -579,6 +580,13 @@ def _dispatch_gemini_tool_impl(name: str, arguments: dict[str, Any], *, user_id:
             entitlement = _automation_entitlement(authorization)
             if entitlement is not None:
                 return {"tool": tool_name, **entitlement}
+
+        if tool_name in {item["name"] for item in WORKSPACE_TOOL_DECLARATIONS}:
+            outcome = _dispatch_workspace_tool(
+                tool_name, args, user_id=user_id, authorization=authorization
+            )
+            _mark("workspace_runtime", tool_name, str(outcome.get("status") or "unknown"))
+            return outcome
 
         if tool_name in ZERO_BY_NAME:
             operation = str(ZERO_BY_NAME[tool_name]["operation"])
