@@ -246,6 +246,7 @@ def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, 
         payload = {"source": source, "extension": extension, "language": extension.lstrip(".")}
         preview.update({"type": "code", "source_preview": source[:20_000], "compatibility": {"level": "editable", "warnings": ["Code is treated as text. Imported files are never executed by RevelaAI Studio."]}})
     elif extension == ".pdf":
+        kind = "document"
         try:
             import fitz
             document = fitz.open(stream=content, filetype="pdf")
@@ -287,6 +288,7 @@ def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, 
             "compatibility": {"level": "editable", "warnings": ["The native image editor supports rotation, mirroring, grayscale, brightness, contrast and saturation. Layer-based composition and crop tools are not included in this release."]},
         })
     elif extension in {".gif", ".svg"}:
+        kind = "image"
         preview.update({"type": "image", "compatibility": {"level": "preview", "warnings": ["This image format is available for preview and original download. Native editing is limited to PNG and JPEG images in this release."]}})
 
     if payload is not None:
