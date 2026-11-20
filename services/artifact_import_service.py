@@ -256,8 +256,38 @@ def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, 
             preview.update({"type": "pdf", "page_count": len(pages), "extracted_text": "\n\n".join(pages)[:20_000], "compatibility": {"level": "read_only", "warnings": ["PDFs open in review mode. Text reflow editing and annotation export are not enabled yet."]}})
         except Exception:
             preview.update({"type": "pdf", "compatibility": {"level": "read_only", "warnings": ["PDF preview is available, but text extraction was unavailable."]}})
-    elif extension in {".png", ".jpg", ".jpeg", ".gif", ".svg"}:
-        preview.update({"type": "image", "compatibility": {"level": "preview", "warnings": ["Image preview is available. Layer-based image editing and save-back will be enabled in a later Studio module."]}})
+    elif extension in {".png", ".jpg", ".jpeg"}:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(content)) as image:
+            width, height = image.size
+            if width < 1 or height < 1 or width > 8192 or height > 8192 or width * height > 40_000_000:
+                raise ValueError("Raster images must be no larger than 8192 × 8192 pixels or 40 megapixels.")
+            image.verify()
+        kind = "image"
+        transform = {
+            "rotation": 0,
+            "brightness": 100,
+            "contrast": 100,
+            "saturation": 100,
+            "grayscale": 0,
+            "flip_x": False,
+            "flip_y": False,
+        }
+        payload = {
+            "extension": extension,
+            "width": width,
+            "height": height,
+            "transform": transform,
+        }
+        preview.update({
+            "type": "image",
+            "width": width,
+            "height": height,
+            "compatibility": {"level": "editable", "warnings": ["The native image editor supports rotation, mirroring, grayscale, brightness, contrast and saturation. Layer-based composition and crop tools are not included in this release."]},
+        })
+    elif extension in {".gif", ".svg"}:
+        preview.update({"type": "image", "compatibility": {"level": "preview", "warnings": ["This image format is available for preview and original download. Native editing is limited to PNG and JPEG images in this release."]}})
 
     if payload is not None:
         import json
