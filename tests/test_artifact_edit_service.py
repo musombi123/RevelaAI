@@ -172,3 +172,47 @@ def test_plain_text_and_markdown_renderers_preserve_document_sections_and_tables
     assert "Overview" in plain_text
     assert "Item\tValue" in plain_text
     assert "Users\t120" in plain_text
+
+
+def test_image_editor_cannot_switch_the_artifact_original_source(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    original = productivity_service._write_artifact(
+        "image-user", b"original-image", "banner.png", "image/png",
+    )
+    source = {
+        "kind": "image",
+        "payload": {
+            "base_file_id": original["file_id"],
+            "extension": ".png",
+            "width": 20,
+            "height": 20,
+            "transform": {
+                "rotation": 0,
+                "brightness": 100,
+                "contrast": 100,
+                "saturation": 100,
+                "grayscale": 0,
+                "flip_x": False,
+                "flip_y": False,
+            },
+        },
+    }
+    artifact = artifact_service.register_artifact(
+        "image-user", [original], artifact_type="image", title="Banner",
+        preview={"type": "image", "editable_source": source},
+        primary_file_id=original["file_id"],
+        source="uploaded",
+    )
+    artifact_service.set_artifact_edit_state("image-user", artifact["id"], "user_editing")
+
+    tampered = {
+        **source,
+        "payload": {**source["payload"], "base_file_id": "0" * 32},
+    }
+    with pytest.raises(artifact_edit_service.ArtifactEditError) as error:
+        artifact_edit_service.save_native_artifact_source(
+            "image-user", artifact["id"], tampered, expected_version=1,
+        )
+
+    assert error.value.code == "IMAGE_SOURCE_MISMATCH"
+    assert artifact_service.get_artifact("image-user", artifact["id"])["version"] == 1
