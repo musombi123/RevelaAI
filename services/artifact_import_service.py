@@ -57,7 +57,7 @@ def _sections_from_text(text: str, markdown: bool = False) -> list[dict[str, Any
             break
     if current["heading"] or current["paragraphs"] or not sections:
         sections.append(current)
-    return sections[:80]
+    return sections
 
 
 def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -150,7 +150,7 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
             ):
                 native_editable = False
                 warnings.append("A table exceeds the native editor's 500-row, 20-column or 1,000-character-cell limit. The original is preserved in read-only mode.")
-            if len(block.xpath(".//w:tbl")) > 1:
+            if block.xpath(".//w:tbl"):
                 native_editable = False
                 warnings.append("Nested Word tables are not represented by the native editor. The original is preserved in read-only mode.")
 
@@ -426,9 +426,30 @@ def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, 
                 },
             })
         else:
-            text = decoded_text
-            payload = {"title": Path(filename).stem[:180], "extension": extension, "sections": _sections_from_text(text, markdown=extension == ".md"), "document_style": "standard", "official_metadata": {}}
-            preview.update({"type": "document", "sections": payload["sections"], "compatibility": {"level": "editable", "warnings": []}})
+            sections = _sections_from_text(decoded_text, markdown=extension == ".md")
+            if len(sections) > 80:
+                payload = None
+                preview.update({
+                    "type": "document",
+                    "sections": sections[:80],
+                    "compatibility": {
+                        "level": "read_only",
+                        "warnings": ["This text file exceeds the 80-section native editor limit. The original is preserved for download."],
+                    },
+                })
+            else:
+                payload = {
+                    "title": Path(filename).stem[:180],
+                    "extension": extension,
+                    "sections": sections,
+                    "document_style": "standard",
+                    "official_metadata": {},
+                }
+                preview.update({
+                    "type": "document",
+                    "sections": sections,
+                    "compatibility": {"level": "editable", "warnings": []},
+                })
     elif extension in _CODE_EXTENSIONS:
         source = content.decode("utf-8-sig")
         kind = "code"
