@@ -1,0 +1,263 @@
+"""Safe, bounded import adapters for the RevelaAI Files Library.
+
+Uploaded Office files are never executed. Import creates a structured editing
+source only for formats whose content can be represented without running macros
+or external links. The original uploaded bytes remain the primary file.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import re
+from pathlib import Path
+from typing import Any
+
+
+_MAX_TEXT_CHARS = 400_000
+_MAX_SHEETS = 20
+_MAX_ROWS = 5_000
+_MAX_COLUMNS = 80
+_MAX_SLIDES = 80
+_CODE_EXTENSIONS = {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql"}
+
+
+def _bounded_text(value: Any, limit: int = _MAX_TEXT_CHARS) -> str:
+    text = str(value or "")
+    return text[:limit]
+
+
+def _sections_from_text(text: str, markdown: bool = False) -> list[dict[str, Any]]:
+    sections: list[dict[str, Any]] = []
+    current: dict[str, Any] = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        heading = re.match(r"^(#{1,3})\s+(.+)$", line) if markdown else None
+        if heading:
+            if current["heading"] or current["paragraphs"]:
+                sections.append(current)
+            current = {
+                "heading": heading.group(2).strip()[:180],
+                "level": len(heading.group(1)),
+                "paragraphs": [],
+                "tables": [],
+            }
+        elif line.strip():
+            current["paragraphs"].append(line[:12_000])
+        elif current["paragraphs"] and current["paragraphs"][-1] != "":
+            current["paragraphs"].append("")
+        if len(sections) >= 80:
+            break
+    if current["heading"] or current["paragraphs"] or not sections:
+        sections.append(current)
+    return sections[:80]
+
+
+def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
+    from docx import Document
+
+    document = Document(io.BytesIO(content))
+    sections: list[dict[str, Any]] = []
+    current = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
+    for paragraph in document.paragraphs[:2_000]:
+        value = _bounded_text(paragraph.text, 12_000)
+        if not value.strip():
+            continue
+        style = str(getattr(paragraph.style, "name", "") or "")
+        if style.lower().startswith("heading"):
+            if current["heading"] or current["paragraphs"] or current["tables"]:
+                sections.append(current)
+            try:
+                level = max(1, min(3, int(re.search(r"\d+", style).group(0))))
+            except (AttributeError, ValueError):
+                level = 1
+            current = {"heading": value[:180], "level": level, "paragraphs": [], "tables": []}
+        else:
+            current["paragraphs"].append(value)
+    if current["heading"] or current["paragraphs"]:
+        sections.append(current)
+    if not sections:
+        sections = [{"heading": "", "level": 1, "paragraphs": [], "tables": []}]
+
+    images_present = bool(getattr(document, "inline_shapes", []))
+    for table in document.tables[:80]:
+        rows = []
+        for row in table.rows[:500]:
+            rows.append([_bounded_text(cell.text, 1_000) for cell in row.cells[:20]])
+        if rows:
+            if not sections:
+                sections = [{"heading": "", "level": 1, "paragraphs": [], "tables": []}]
+            sections[-1]["tables"].append({
+                "headers": rows[0],
+                "rows": rows[1:],
+            })
+    payload = {"title": Path("Imported document").stem, "sections": sections[:80], "document_style": "standard", "official_metadata": {}}
+    preview = {
+        "type": "document",
+        "sections": sections[:80],
+        "images_embedded": 1 if images_present else 0,
+        "compatibility": {
+            "level": "partial" if images_present else "editable",
+            "warnings": (["Embedded pictures are preserved in the original file but are not yet round-tripped by the native editor. Saving a text-only working copy will not retain them."] if images_present else []),
+        },
+    }
+    return payload, preview
+
+
+def _import_xlsx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
+    from openpyxl import load_workbook
+
+    workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
+    sheets = []
+    warnings = []
+    total_cells = 0
+    try:
+        for worksheet in list(workbook.worksheets)[:_MAX_SHEETS]:
+            rows: list[list[Any]] = []
+            for row in worksheet.iter_rows(max_row=_MAX_ROWS + 1, max_col=_MAX_COLUMNS, values_only=True):
+                values = [None if value is None else value for value in row]
+                while values and values[-1] is None:
+                    values.pop()
+                if not values:
+                    continue
+                rows.append(values)
+                total_cells += len(values)
+                if total_cells > 80_000:
+                    raise ValueError("This workbook has too many populated cells for the safe in-browser editor. The original file is still available.")
+            if not rows:
+                sheets.append({"name": worksheet.title[:31], "headers": [], "rows": []})
+                continue
+            headers = [str(value)[:200] if value is not None else "" for value in rows[0]]
+            body_rows = rows[1:]
+            sheets.append({"name": worksheet.title[:31], "headers": headers, "rows": body_rows})
+        if len(workbook.worksheets) > _MAX_SHEETS:
+            warnings.append(f"Only the first {_MAX_SHEETS} worksheets are available in the editor.")
+    finally:
+        workbook.close()
+    payload = {"title": "Imported workbook", "sheets": sheets or [{"name": "Sheet1", "headers": [], "rows": []}]}
+    preview = {
+        "type": "table",
+        "sheets": [
+            {"sheet": item["name"], "rows": [item["headers"], *item["rows"][:30]], "truncated": len(item["rows"]) > 30}
+            for item in sheets
+        ],
+        "compatibility": {"level": "partial" if warnings else "editable", "warnings": warnings + ["Complex Excel formatting, charts, pivot tables, macros and external connections are retained in the original but are not imported into the native workbook model."]},
+    }
+    return payload, preview
+
+
+def _import_pptx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
+    from pptx import Presentation
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    presentation = Presentation(io.BytesIO(content))
+    slides = []
+    has_media = False
+    for slide in list(presentation.slides)[:_MAX_SLIDES]:
+        title = ""
+        subtitle = ""
+        bullets = []
+        for shape in slide.shapes:
+            if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                has_media = True
+                continue
+            if not getattr(shape, "has_text_frame", False):
+                continue
+            text = _bounded_text(shape.text, 4_000).strip()
+            if not text:
+                continue
+            if getattr(shape, "is_placeholder", False):
+                placeholder_type = getattr(getattr(shape, "placeholder_format", None), "type", None)
+                if str(placeholder_type).lower().find("title") >= 0 and not title:
+                    title = text
+                    continue
+                if not subtitle and str(placeholder_type).lower().find("subtitle") >= 0:
+                    subtitle = text
+                    continue
+            if not title:
+                title = text
+            else:
+                bullets.extend([line.strip() for line in text.splitlines() if line.strip()])
+        slides.append({"title": title[:180], "subtitle": subtitle[:250], "bullets": bullets[:24], "notes": ""})
+    if not slides:
+        slides = [{"title": "Imported presentation", "subtitle": "", "bullets": [], "notes": ""}]
+    warnings = ["Embedded images and advanced slide layouts are retained in the original but are not round-tripped by the native editor."] if has_media else []
+    warnings.append("Animations, transitions, charts, SmartArt, master layouts and speaker notes may not be represented in the native slide model.")
+    payload = {"title": "Imported presentation", "slides": slides}
+    preview = {"type": "slides", "slides": slides, "images_embedded": 1 if has_media else 0, "compatibility": {"level": "partial", "warnings": warnings}}
+    return payload, preview
+
+
+def _import_csv(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
+    text = content.decode("utf-8-sig")
+    reader = csv.reader(io.StringIO(text, newline=""))
+    rows = []
+    for row in reader:
+        if len(rows) >= _MAX_ROWS + 1:
+            break
+        if len(row) > _MAX_COLUMNS:
+            raise ValueError(f"CSV files may contain no more than {_MAX_COLUMNS} columns.")
+        rows.append([cell[:2_000] for cell in row])
+    if not rows:
+        rows = [[]]
+    headers = rows[0]
+    body = rows[1:]
+    payload = {"title": "Imported CSV", "headers": headers, "rows": body}
+    preview = {"type": "table", "headers": headers[:20], "rows": body[:30], "compatibility": {"level": "editable", "warnings": []}}
+    return payload, preview
+
+
+def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, Any]]:
+    """Return an artifact kind plus safe preview/source metadata for supported files."""
+    extension = Path(filename).suffix.lower()
+    preview: dict[str, Any] = {"filename": Path(filename).name}
+    kind = "other"
+    payload: dict[str, Any] | None = None
+
+    if extension == ".docx":
+        kind = "document"
+        payload, details = _import_docx(content)
+        preview.update(details)
+    elif extension == ".xlsx":
+        kind = "spreadsheet"
+        payload, details = _import_xlsx(content)
+        preview.update(details)
+    elif extension == ".pptx":
+        kind = "slide_deck"
+        payload, details = _import_pptx(content)
+        preview.update(details)
+    elif extension == ".csv":
+        kind = "spreadsheet"
+        payload, details = _import_csv(content)
+        preview.update(details)
+        payload = {"title": payload["title"], "sheets": [{"name": "Sheet1", "headers": payload["headers"], "rows": payload["rows"]}]}
+    elif extension in {".txt", ".md"}:
+        text = content.decode("utf-8-sig")[:_MAX_TEXT_CHARS]
+        kind = "document"
+        payload = {"title": Path(filename).stem[:180], "sections": _sections_from_text(text, markdown=extension == ".md"), "document_style": "standard", "official_metadata": {}}
+        preview.update({"type": "document", "sections": payload["sections"], "compatibility": {"level": "editable", "warnings": []}})
+    elif extension in _CODE_EXTENSIONS:
+        source = content.decode("utf-8-sig")
+        kind = "code"
+        payload = {"source": source, "extension": extension, "language": extension.lstrip(".")}
+        preview.update({"type": "code", "source_preview": source[:20_000], "compatibility": {"level": "editable", "warnings": ["Code is treated as text. Imported files are never executed by RevelaAI Studio."]}})
+    elif extension == ".pdf":
+        try:
+            import fitz
+            document = fitz.open(stream=content, filetype="pdf")
+            pages = []
+            for page in document[:100]:
+                pages.append(page.get_text("text")[:8_000])
+            document.close()
+            preview.update({"type": "pdf", "page_count": len(pages), "extracted_text": "\n\n".join(pages)[:20_000], "compatibility": {"level": "read_only", "warnings": ["PDFs open in review mode. Text reflow editing and annotation export are not enabled yet."]}})
+        except Exception:
+            preview.update({"type": "pdf", "compatibility": {"level": "read_only", "warnings": ["PDF preview is available, but text extraction was unavailable."]}})
+    elif extension in {".png", ".jpg", ".jpeg", ".gif", ".svg"}:
+        preview.update({"type": "image", "compatibility": {"level": "preview", "warnings": ["Image preview is available. Layer-based image editing and save-back will be enabled in a later Studio module."]}})
+
+    if payload is not None:
+        import json
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
+        if len(encoded.encode("utf-8")) > _MAX_TEXT_CHARS:
+            raise ValueError("The editable source is too large for the native editor. The original upload can still be stored as a read-only file.")
+        preview["editable_source"] = {"kind": kind, "payload": payload}
+    return kind, preview
