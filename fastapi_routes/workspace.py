@@ -378,15 +378,32 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
     if task == "image":
         return result
     if task == "document":
+        output_format = str(result.get("format") or "").lower()
+        artifact_type = {
+            "powerpoint": "slide_deck",
+            "spreadsheet": "spreadsheet",
+            "csv": "spreadsheet",
+        }.get(output_format, "document")
+
         documents = result.get("documents")
         if isinstance(documents, list) and len(documents) > 1 and all(_stored_file(item) for item in documents):
-            manifests = [register([item], "document", str(item.get("filename") or "RevelaAI document"), result.get("preview"), item) for item in documents]
-            manifests = [item for item in manifests if item]
+            manifests = []
+            for index, item in enumerate(documents):
+                item_preview = item.get("preview") if isinstance(item.get("preview"), dict) else result.get("preview")
+                item_title = str(
+                    (item_preview or {}).get("title")
+                    or item.get("filename")
+                    or ("RevelaAI document " + str(index + 1))
+                )
+                manifest = register([item], artifact_type, item_title, item_preview, item)
+                if manifest:
+                    manifests.append(manifest)
             if manifests:
                 result["artifact"] = manifests[0]
                 result["documents"] = manifests
                 result["additional_files"] = manifests[1:]
             return result
+
         primary = result.get("artifact")
         records = [primary] if _stored_file(primary) else []
         extras = result.get("additional_files")
@@ -396,7 +413,61 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         if _stored_file(preview_file):
             records.append(preview_file)
         if records:
-            manifest = register(records, "document", str(body.title or (primary or {}).get("filename") or "RevelaAI document"), result.get("preview"), primary if _stored_file(primary) else records[0])
+            preview = result.get("preview") if isinstance(result.get("preview"), dict) else (
+                primary.get("preview") if isinstance(primary, dict) and isinstance(primary.get("preview"), dict) else None
+            )
+
+            if output_format == "markdown" and isinstance(result.get("content"), str):
+                sections = markdown_to_sections(result["content"])
+                preview = {
+                    "type": "document",
+                    "title": str(body.title or (primary or {}).get("filename") or "RevelaAI document"),
+                    "sections": sections,
+                    "compatibility": {"level": "editable", "warnings": []},
+                    "editable_source": {
+                        "kind": "document",
+                        "payload": {
+                            "title": str(body.title or "RevelaAI document"),
+                            "sections": sections,
+                            "document_style": "standard",
+                            "official_metadata": {},
+                        },
+                    },
+                }
+
+            if output_format == "csv" and isinstance(preview, dict):
+                editable = preview.get("editable_source")
+                csv_payload = editable.get("payload") if isinstance(editable, dict) and editable.get("kind") == "csv" else None
+                if isinstance(csv_payload, dict):
+                    sheet = {
+                        "name": "Sheet1",
+                        "headers": csv_payload.get("headers") or [],
+                        "rows": csv_payload.get("rows") or [],
+                    }
+                    spreadsheet_payload = {
+                        "title": str(csv_payload.get("title") or body.title or "RevelaAI data"),
+                        "sheets": [sheet],
+                    }
+                    preview = {
+                        **preview,
+                        "type": "table",
+                        "sheets": [{
+                            "sheet": "Sheet1",
+                            "rows": [sheet["headers"], *sheet["rows"][:30]],
+                        }],
+                        "editable_source": {
+                            "kind": "spreadsheet",
+                            "payload": spreadsheet_payload,
+                        },
+                    }
+
+            manifest = register(
+                records,
+                artifact_type,
+                str(body.title or (primary or {}).get("filename") or "RevelaAI document"),
+                preview,
+                primary if _stored_file(primary) else records[0],
+            )
             if manifest:
                 result["artifact"] = manifest
                 result["format_downloads"] = manifest.get("format_downloads", {})
