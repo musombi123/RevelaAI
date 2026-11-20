@@ -1381,9 +1381,12 @@ def execute_workspace(body: WorkspaceExecuteInput, request: Request):
     _object_id, user_id = _identity(request, {"task": body.task})
     entitlement = _entitlement(request)
     tier = _plan_tier(entitlement)
-    _enforce_limit(user_id, "workspace_execute", tier, _request_timezone(request))
     _infer_presentation_format(body)
     task = _task_for(body)
+    # Image generation/editing uses its dedicated shared daily allowance. Do
+    # not also consume the smaller general workspace-job quota for those tasks.
+    if task not in {"image", "image_edit"}:
+        _enforce_limit(user_id, "workspace_execute", tier, _request_timezone(request))
     safety_payload = {
         "task": task, "prompt": body.prompt[:12000], "format": body.format,
         "operations": body.operations, "dataset_present": body.dataset is not None,
