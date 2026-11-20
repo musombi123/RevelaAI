@@ -355,8 +355,10 @@ def _validate_local_change_proposal(args: dict[str, Any]) -> dict[str, Any]:
         relative = PurePosixPath(raw_path)
         if (
             not raw_path or relative.is_absolute()
+            or re.match(r"^[A-Za-z]:", raw_path)
             or any(part in {"", ".", ".."} for part in relative.parts)
             or any(part.startswith(".") for part in relative.parts)
+            or any("secret" in part.casefold() or "credential" in part.casefold() for part in relative.parts)
         ):
             raise ValueError("Proposed file paths must be safe, relative and non-hidden.")
         filename = relative.name.casefold()
@@ -372,8 +374,12 @@ def _validate_local_change_proposal(args: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("A local change proposal cannot contain duplicate paths.")
         seen.add(key)
         source = item.get("content")
-        if not isinstance(source, str) or len(source.encode("utf-8")) > 256 * 1024:
-            raise ValueError("Each proposed file must contain UTF-8 text up to 256 KiB.")
+        if (
+            not isinstance(source, str)
+            or "\x00" in source
+            or len(source.encode("utf-8")) > 256 * 1024
+        ):
+            raise ValueError("Each proposed file must contain UTF-8 text up to 256 KiB without binary null bytes.")
         total += len(source.encode("utf-8"))
         if total > 2 * 1024 * 1024:
             raise ValueError("The local change proposal exceeds the 2 MiB total limit.")
