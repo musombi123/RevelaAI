@@ -305,13 +305,35 @@ def _render_new_version(
         primary_file_id = str((result.get("primary") or {}).get("file_id") or "")
         new_preview = dict(result.get("preview") or {})
     elif kind == "spreadsheet":
-        result = create_spreadsheet(owner_id, {
-            "title": str(source.get("title") or title),
-            "sheets": source.get("sheets") or [],
-        })
-        records = [result]
-        primary_file_id = str(result.get("file_id") or "")
-        new_preview = dict(result.get("preview") or {})
+        sheets = source.get("sheets") or []
+        if str(manifest.get("primary_format") or "").upper() == "CSV":
+            if not sheets:
+                raise ArtifactEditError("SPREADSHEET_EMPTY", "The CSV has no worksheet to save.", 422)
+            first = sheets[0]
+            result = create_csv(owner_id, {
+                "title": str(source.get("title") or title),
+                "headers": first.get("headers") or [],
+                "rows": first.get("rows") or [],
+            })
+            records = [result]
+            primary_file_id = str(result.get("file_id") or "")
+            new_preview = dict(result.get("preview") or {})
+            new_preview.update({
+                "type": "table",
+                "editable_source": {"kind": "spreadsheet", "payload": source},
+                "sheets": [{
+                    "sheet": str(first.get("name") or "Sheet1"),
+                    "rows": [first.get("headers") or [], *(first.get("rows") or [])[:30]],
+                }],
+            })
+        else:
+            result = create_spreadsheet(owner_id, {
+                "title": str(source.get("title") or title),
+                "sheets": sheets,
+            })
+            records = [result]
+            primary_file_id = str(result.get("file_id") or "")
+            new_preview = dict(result.get("preview") or {})
     elif kind == "csv":
         result = create_csv(owner_id, {
             "title": str(source.get("title") or title),
