@@ -18,6 +18,7 @@ import uvicorn
 
 from automation_fabric.http import create_automation_router
 from automation_fabric.store import default_db_path
+from automation_fabric.local_workspace import create_local_workspace_router
 
 _CONFIG_DIR = Path.home() / ".revelaai"
 os.environ.setdefault("REVELAAI_AUTOMATION_DB", str(_CONFIG_DIR / "automation-fabric.sqlite3"))
@@ -78,12 +79,13 @@ def create_local_app(token: str | None = None) -> FastAPI:
     )
     workspace_root = Path(os.environ["REVELAAI_AUTOMATION_WORKSPACE"]).expanduser().resolve()
     workspace_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    workspace_state = {"root": workspace_root}
 
     def authenticate_local(request: Request):
         return _authenticate_local(request, expected_token)
 
     def workspace_for_local_user(_principal: str) -> Path:
-        return workspace_root
+        return Path(workspace_state["root"])
 
     app.include_router(
         create_automation_router(
@@ -94,6 +96,12 @@ def create_local_app(token: str | None = None) -> FastAPI:
             local_mode=True,
         ),
         prefix="/api/v1",
+    )
+    app.include_router(
+        create_local_workspace_router(
+            workspace_state,
+            auth_resolver=authenticate_local,
+        )
     )
 
     @app.middleware("http")
@@ -122,6 +130,10 @@ def create_local_app(token: str | None = None) -> FastAPI:
             response.headers["Vary"] = "Origin"
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
             response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+            # Chromium's Private Network Access preflight needs an explicit
+            # opt-in before an HTTPS app can call its own loopback companion.
+            if request.headers.get("Access-Control-Request-Private-Network", "").lower() == "true":
+                response.headers["Access-Control-Allow-Private-Network"] = "true"
             response.headers["Access-Control-Max-Age"] = "300"
             return response
 

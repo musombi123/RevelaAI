@@ -226,13 +226,22 @@ async def asgi_security_and_throttle(request: Request, call_next):
         except (ValueError, UnicodeDecodeError, TypeError):
             logger.warning("Could not normalize JSON error response | request_id=%s", request_id)
             response = Response(content=raw_body, status_code=status_code, headers=headers)
-    return _secure_response(response, request_id)
+    allow_project_preview_frame = (
+        path.startswith("/api/workspace/projects/")
+        and "/preview/" in path
+    )
+    return _secure_response(response, request_id, allow_project_preview_frame=allow_project_preview_frame)
 
 
-def _secure_response(response, request_id: str):
+def _secure_response(response, request_id: str, *, allow_project_preview_frame: bool = False):
     response.headers.setdefault("X-Request-ID", request_id)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
+    if allow_project_preview_frame:
+        # Project previews have a signed URL and their own CSP frame-ancestors
+        # allowlist. X-Frame-Options cannot express this cross-origin allowlist.
+        response.headers.pop("X-Frame-Options", None)
+    else:
+        response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     return response
 

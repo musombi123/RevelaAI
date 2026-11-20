@@ -16,6 +16,7 @@ import time
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from ai.ai_client import ask_hf
@@ -1424,3 +1425,46 @@ def execute_workspace(body: WorkspaceExecuteInput, request: Request):
             _record(user_id, "workspace_execute", request.headers.get("X-Country", "GLOBAL"), started, success)
         except Exception:
             LOG.exception("Workspace usage record failed")
+
+
+@router.get("/projects/{project_id}/preview/{owner_hash}/{token}/{project_path:path}")
+def preview_workspace_project(
+    project_id: str,
+    owner_hash: str,
+    token: str,
+    project_path: str,
+    request: Request,
+):
+    """Serve one generated project file through an expiring, unguessable preview URL."""
+    from services.workspace_project_service import resolve_project_preview
+
+    expires_raw = request.query_params.get("expires", "")
+    try:
+        expires = int(expires_raw)
+        path, mime_type = resolve_project_preview(
+            project_id, owner_hash, token, expires, project_path
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=404, detail="Project preview file not found.") from exc
+
+    return FileResponse(
+        path,
+        media_type=mime_type,
+        filename=None,
+        headers={
+            "Cache-Control": "private, max-age=300",
+            "Content-Security-Policy": (
+                "default-src 'self' data: blob:; "
+                "script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; "
+                "font-src 'self' data:; "
+                "connect-src 'none'; "
+                "object-src 'none'; base-uri 'none'; form-action 'none'; "
+                "frame-ancestors 'self' https://revelacode.co.ke https://www.revelacode.co.ke"
+            ),
+            "Referrer-Policy": "no-referrer",
+        },
+    )

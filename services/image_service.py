@@ -248,7 +248,7 @@ def generate_image_asset(
         if options.get("use_ai_background") or re.search(r"\b(photo background|photographic background|realistic background|image background)\b", planning_request, re.I):
             background_prompt = brief.get("background_prompt") or enhance_illustration_prompt(planning_request, plan)
             try:
-                background = generate_hf_image(prompt=background_prompt, aspect_ratio=ratio, width=width, height=height, seed=seed, has_text=False)
+                background = generate_hf_image(prompt=background_prompt, model=options.get("model"), aspect_ratio=ratio, width=width, height=height, seed=seed, has_text=False)
             except Exception as exc:
                 logger.warning("Design background unavailable; using local template background | error=%s", type(exc).__name__)
         image = render_design(brief, background=background) if background is not None else render_design(brief)
@@ -275,6 +275,7 @@ def generate_image_asset(
         illustration_prompt = enhance_illustration_prompt(planning_request, plan)
         image = generate_hf_image(
             prompt=illustration_prompt,
+            model=options.get("model"),
             negative_prompt=plan.get("negative_prompt"),
             has_text=False,
             aspect_ratio=ratio,
