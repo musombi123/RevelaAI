@@ -192,7 +192,7 @@ def create_web_project(owner_id: str, payload: dict[str, Any], *, public_base_ur
         expires = int(time.time()) + PROJECT_TOKEN_TTL
         token = _preview_signature(owner_hash, project_id, expires)
         zip_result = create_workspace_zip(owner_id, title=title, files=normalized)
-        preview_path = f"/api/workspace/projects/{project_id}/preview/{token}/{entry_path}?expires={expires}"
+        preview_path = f"/api/workspace/projects/{project_id}/preview/{owner_hash}/{token}/{entry_path}?expires={expires}"
         base = str(public_base_url or os.getenv("REVELAAI_PUBLIC_BASE_URL", "")).strip().rstrip("/")
         preview_url = base + preview_path if base else preview_path
         zip_url = str(zip_result.get("download_url") or "")
@@ -234,6 +234,46 @@ def resolve_project_file(owner_id: str, project_id: str, token: str, expires: in
     if not hmac.compare_digest(expected, str(token or "")):
         raise PermissionError("Project preview link is invalid.")
     relative = _safe_project_path(relative_path or manifest.get("entrypoint"))
+    target = (root / Path(*relative.parts)).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise FileNotFoundError("Project file not found.") from exc
+    if not target.is_file() or target.is_symlink():
+        raise FileNotFoundError("Project file not found.")
+    allowed = {str(item.get("path")) for item in manifest.get("files", []) if isinstance(item, dict)}
+    if relative.as_posix() not in allowed:
+        raise FileNotFoundError("Project file not found.")
+    import mimetypes
+    mime_type = mimetypes.guess_type(target.name)[0] or "text/plain"
+    if mime_type in {"text/html", "application/xhtml+xml"}:
+        mime_type = "text/html; charset=utf-8"
+    return target, mime_type
+
+
+
+def resolve_project_preview(project_id: str, owner_hash: str, token: str, expires: int, relative_path: str) -> tuple[Path, str]:
+    """Resolve a public-but-unpredictable signed preview URL without browser cookies."""
+    if not PROJECT_ID_RE.fullmatch(str(project_id or "")) or not re.fullmatch(r"[a-f0-9]{24}", str(owner_hash or "")):
+        raise FileNotFoundError("Project not found.")
+    if int(expires) < int(time.time()):
+        raise PermissionError("Project preview link has expired.")
+    root = (storage_root() / "workspace-projects" / owner_hash / project_id).resolve()
+    try:
+        root.relative_to(storage_root().resolve())
+    except ValueError as exc:
+        raise FileNotFoundError("Project not found.") from exc
+    manifest_path = root / ".revela-project.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError("Project not found.")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("owner_hash") != owner_hash:
+        raise FileNotFoundError("Project not found.")
+    expected = _preview_signature(owner_hash, project_id, int(expires))
+    if not hmac.compare_digest(expected, str(token or "")):
+        raise PermissionError("Project preview link is invalid.")
+    raw_path = relative_path or str(manifest.get("entrypoint") or "index.html")
+    relative = _safe_project_path(raw_path)
     target = (root / Path(*relative.parts)).resolve()
     try:
         target.relative_to(root)
