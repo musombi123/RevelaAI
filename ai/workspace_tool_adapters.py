@@ -9,7 +9,9 @@ from __future__ import annotations
 import os
 import re
 import time
-from pathlib import Path
+import uuid
+import hashlib
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 WORKSPACE_TOOL_DECLARATIONS: list[dict[str, Any]] = [
@@ -140,6 +142,31 @@ WORKSPACE_TOOL_DECLARATIONS: list[dict[str, Any]] = [
             "required": ["title", "files"],
         },
     },
+    {
+        "name": "revelaai_propose_local_project_changes",
+        "description": "Prepare proposed source-file changes for the user's explicitly connected local project. Use only when the current turn includes LOCAL PROJECT CONTEXT from the opt-in local device agent and the user asks to edit, fix, debug, refactor or implement code in that project. Return complete replacement text for each changed/new file plus a concise rationale. This is only a proposal: it does not write to the user's device. RevelaCode displays the changes and requires the user to press Apply before the loopback local agent writes anything.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "summary": {"type": "string"},
+                "files": {
+                    "type": "array",
+                    "description": "Up to 20 changed/new UTF-8 text files. Each item contains a relative path and the complete new file content.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "content": {"type": "string"},
+                            "reason": {"type": "string"},
+                        },
+                        "required": ["path", "content"],
+                    },
+                },
+            },
+            "required": ["title", "summary", "files"],
+        },
+    },
 ]
 
 _EXPORT_FORMAT_PATTERNS = (
@@ -158,13 +185,19 @@ _EXPORT_FORMAT_PATTERNS = (
 )
 
 
-def required_tool_names(message: str, intent: str = "general") -> list[str]:
+def required_tool_names(message: str, intent: str = "general", local_workspace_available: bool = False) -> list[str]:
     """Deterministically force only the capability clearly requested by the user."""
     text = str(message or "").strip().lower()
     if not text:
         return []
     if str(intent or "").lower() in {"image_generation", "image", "visual_generation", "design_generation"}:
         return ["revelaai_generate_image"]
+    explicit_export = bool(re.search(r"\b(?:pptx|power\s*point|presentation|docx|pdf|xlsx|spreadsheet|csv|markdown|\.md|\.txt|zip|archive)\b", text))
+    website_build = bool(re.search(r"\b(?:create|make|generate|build)\b.{0,50}\b(?:website|web\s+app|web\s+project|landing\s+page)\b", text))
+    local_code_action = bool(re.search(r"\b(?:fix|debug|refactor|modify|update|change|edit|implement|patch|add|remove)\b", text))
+    local_code_subject = bool(re.search(r"\b(?:code|file|function|component|page|bug|error|login|route|api|frontend|backend|project|application|repository|repo|source)\b", text))
+    if local_workspace_available and local_code_action and local_code_subject and not explicit_export and not website_build:
+        return ["revelaai_propose_local_project_changes"]
     action = bool(re.search(r"\b(?:create|make|generate|build|export|convert|save|download|prepare|produce|write|draft|design|package|zip)\b", text))
     if not action:
         return []
@@ -294,6 +327,74 @@ def _create_export(owner_id: str, args: dict[str, Any]) -> dict[str, Any]:
     return _artifact_summary(manifest)
 
 
+
+def _validate_local_change_proposal(args: dict[str, Any]) -> dict[str, Any]:
+    title = str(args.get("title") or "Local project changes").strip()[:160]
+    summary = str(args.get("summary") or "").strip()[:2000]
+    files = args.get("files")
+    if not summary or not isinstance(files, list) or not files or len(files) > 20:
+        raise ValueError("A local change proposal requires a summary and 1–20 files.")
+    allowed_extensions = {
+        ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".htm",
+        ".css", ".scss", ".json", ".md", ".txt", ".xml", ".yaml", ".yml",
+        ".toml", ".ini", ".sql", ".sh", ".go", ".rs", ".java", ".c", ".h",
+        ".cpp", ".hpp", ".cs", ".php", ".rb", ".swift", ".kt", ".vue", ".svelte",
+    }
+    denied_names = {
+        ".env", ".env.local", ".env.production", ".npmrc", ".pypirc",
+        "credentials.json", "secrets.json", "service-account.json",
+        "google-services.json", "id_rsa", "id_ed25519", "gradle.properties",
+    }
+    normalized = []
+    seen = set()
+    total = 0
+    for item in files:
+        if not isinstance(item, dict):
+            raise ValueError("Each proposed file must include a relative path and complete text content.")
+        raw_path = str(item.get("path") or "").replace("\\", "/").strip()
+        relative = PurePosixPath(raw_path)
+        if (
+            not raw_path or relative.is_absolute()
+            or any(part in {"", ".", ".."} for part in relative.parts)
+            or any(part.startswith(".") for part in relative.parts)
+        ):
+            raise ValueError("Proposed file paths must be safe, relative and non-hidden.")
+        filename = relative.name.casefold()
+        if (
+            filename in denied_names or filename.startswith(".env.")
+            or filename.endswith((".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"))
+            or "secret" in filename or "credential" in filename
+            or Path(filename).suffix not in allowed_extensions
+        ):
+            raise ValueError("Credential, private-key and unsupported file types cannot be proposed.")
+        key = relative.as_posix().casefold()
+        if key in seen:
+            raise ValueError("A local change proposal cannot contain duplicate paths.")
+        seen.add(key)
+        source = item.get("content")
+        if not isinstance(source, str) or len(source.encode("utf-8")) > 256 * 1024:
+            raise ValueError("Each proposed file must contain UTF-8 text up to 256 KiB.")
+        total += len(source.encode("utf-8"))
+        if total > 2 * 1024 * 1024:
+            raise ValueError("The local change proposal exceeds the 2 MiB total limit.")
+        normalized.append({
+            "path": relative.as_posix(),
+            "content": source,
+            "reason": str(item.get("reason") or "")[:500],
+            "bytes": len(source.encode("utf-8")),
+            "sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        })
+    return {
+        "proposal_id": uuid.uuid4().hex,
+        "title": title,
+        "summary": summary,
+        "files": normalized,
+        "file_count": len(normalized),
+        "total_bytes": total,
+        "requires_user_approval": True,
+        "applied": False,
+    }
+
 def _dispatch_workspace_tool(name: str, args: dict[str, Any], user_id: str | None, authorization: str) -> dict[str, Any]:
     """Execute workspace tools with the same daily quotas as the productivity endpoints."""
     if not user_id:
@@ -390,6 +491,21 @@ def _dispatch_workspace_tool(name: str, args: dict[str, Any], user_id: str | Non
                 "file_count": archive.get("file_count"),
                 "artifact": _artifact_summary(archive.get("artifact") or {}),
             }}
+        elif name == "revelaai_propose_local_project_changes":
+            result = {"proposal": _validate_local_change_proposal(args)}
+            success = True
+            return {
+                "tool": name,
+                "status": "proposed",
+                "executed": False,
+                "result": result,
+                "safety": {
+                    "stored_in_local_filesystem": False,
+                    "binary_mongo_storage": False,
+                    "local_write_requires_user_approval": True,
+                    "source_execution": False,
+                },
+            }
         else:
             return {"tool": name, "status": "blocked", "executed": False, "reason": "unknown_workspace_tool"}
         success = True
