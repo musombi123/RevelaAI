@@ -109,6 +109,7 @@ def _load_manifest(owner_id: str, artifact_id: str) -> dict[str, Any]:
 def _serialize(owner_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
     links: dict[str, str] = {}
     formats: list[str] = []
+    file_details: dict[str, dict[str, Any]] = {}
     for format_name, file_id in (manifest.get("format_files") or {}).items():
         try:
             _path, metadata = _file_metadata(owner_id, str(file_id))
@@ -118,6 +119,11 @@ def _serialize(owner_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
         if normalized not in formats:
             formats.append(normalized)
         links[normalized] = _signed_url(str(file_id), metadata)
+        file_details[normalized] = {
+            "filename": str(metadata.get("filename") or ""),
+            "mime_type": str(metadata.get("mime_type") or ""),
+            "size_bytes": int(metadata.get("size_bytes") or 0),
+        }
 
     preferred = str(manifest.get("primary_format") or "").upper()
     if preferred not in links and formats:
@@ -134,6 +140,16 @@ def _serialize(owner_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
         "download_url": links.get(preferred),
         "preview_url": preview_url,
         "format_downloads": links,
+        "files": file_details,
+        "filename": file_details.get(preferred, {}).get("filename"),
+        "mime_type": file_details.get(preferred, {}).get("mime_type"),
+        "size_bytes": file_details.get(preferred, {}).get("size_bytes", 0),
+        "source": str(manifest.get("source") or "generated"),
+        "folder": str(manifest.get("folder") or ""),
+        "tags": list(manifest.get("tags") or []),
+        "trashed_at": manifest.get("trashed_at"),
+        "editable_source": (manifest.get("preview") or {}).get("editable_source") if isinstance(manifest.get("preview"), dict) else None,
+        "compatibility": (manifest.get("preview") or {}).get("compatibility") if isinstance(manifest.get("preview"), dict) else None,
         "canva_design_id": manifest.get("canva_design_id"),
         "canva_edit_url": manifest.get("canva_edit_url"),
         "canva_status": str(manifest.get("canva_status") or "not_connected"),
@@ -168,9 +184,10 @@ def register_artifact(
     title: str,
     preview: Any = None,
     primary_file_id: str | None = None,
+    source: str = "generated",
 ) -> dict[str, Any]:
     """Group one or more existing stored output files into one user-owned artifact."""
-    if artifact_type not in {"image", "banner", "logo", "document", "slide_deck", "spreadsheet", "other"}:
+    if artifact_type not in {"image", "banner", "logo", "document", "slide_deck", "spreadsheet", "code", "other"}:
         raise ValueError("Unsupported artifact type.")
     if not isinstance(file_records, list) or not file_records or len(file_records) > 12:
         raise ValueError("An artifact must contain between 1 and 12 stored files.")
@@ -222,6 +239,10 @@ def register_artifact(
         "owner_hash": owner_hash,
         "type": artifact_type,
         "title": str(title or "RevelaAI artifact")[:180],
+        "source": "uploaded" if source == "uploaded" else "generated",
+        "folder": "",
+        "tags": [],
+        "trashed_at": None,
         "format_files": format_files,
         "primary_format": primary_format,
         "canva_design_id": None,
@@ -261,6 +282,7 @@ def create_artifact_file(
     artifact_type: str,
     title: str,
     preview: Any = None,
+    source: str = "generated",
 ) -> dict[str, Any]:
     """Store a new file in the existing signed-file store and register its manifest."""
     stored = _write_artifact(
@@ -270,6 +292,7 @@ def create_artifact_file(
     return register_artifact(
         owner_id, [stored], artifact_type=artifact_type, title=title,
         preview=preview, primary_file_id=str(stored.get("file_id") or ""),
+        source=source,
     )
 
 
@@ -335,24 +358,118 @@ def get_artifact(owner_id: str, artifact_id: str) -> dict[str, Any]:
     return _serialize(owner_id, _load_manifest(owner_id, artifact_id))
 
 
-def list_artifacts(owner_id: str, limit: int = 50) -> list[dict[str, Any]]:
-    folder = _folder(owner_id)
-    if not folder.is_dir():
+def list_artifacts(
+    owner_id: str,
+    limit: int = 50,
+    *,
+    query: str = "",
+    artifact_type: str = "",
+    folder: str | None = None,
+    include_trash: bool = False,
+) -> list[dict[str, Any]]:
+    """List only the authenticated owner's artifacts with bounded Library filters."""
+    root = _folder(owner_id)
+    if not root.is_dir():
         return []
-    manifests = sorted(
-        folder.glob("*.artifact.json"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
+    manifests = sorted(root.glob("*.artifact.json"), key=lambda path: path.stat().st_mtime, reverse=True)
+    term = str(query or "").strip().casefold()[:120]
+    wanted_type = str(artifact_type or "").strip().casefold()[:32]
+    wanted_folder = None if folder is None else str(folder or "").strip()[:100]
     results = []
-    for path in manifests[:max(1, min(int(limit), 100))]:
+    for path in manifests:
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(manifest, dict) and manifest.get("owner_hash") == _owner_hash(owner_id):
-                results.append(_serialize(owner_id, manifest))
+            if not isinstance(manifest, dict) or manifest.get("owner_hash") != _owner_hash(owner_id):
+                continue
+            trashed = bool(manifest.get("trashed_at"))
+            if trashed and not include_trash:
+                continue
+            if not trashed and include_trash and False:
+                continue
+            if wanted_type and str(manifest.get("type") or "").casefold() != wanted_type:
+                continue
+            if wanted_folder is not None and str(manifest.get("folder") or "") != wanted_folder:
+                continue
+            if term:
+                haystack = " ".join([
+                    str(manifest.get("title") or ""),
+                    str(manifest.get("type") or ""),
+                    str(manifest.get("source") or ""),
+                    " ".join(str(tag) for tag in (manifest.get("tags") or [])),
+                ]).casefold()
+                if term not in haystack:
+                    continue
+            results.append(_serialize(owner_id, manifest))
+            if len(results) >= max(1, min(int(limit), 100)):
+                break
         except (OSError, ValueError, TypeError):
             continue
     return results
+
+
+def update_artifact_metadata(
+    owner_id: str,
+    artifact_id: str,
+    *,
+    title: str | None = None,
+    folder: str | None = None,
+    tags: list[str] | None = None,
+    trashed: bool | None = None,
+) -> dict[str, Any]:
+    """Update safe Library metadata; file content and ownership cannot be changed here."""
+    manifest = _load_manifest(owner_id, artifact_id)
+    if title is not None:
+        normalized = str(title).strip()
+        if not normalized or len(normalized) > 180:
+            raise ValueError("File names must contain 1 to 180 characters.")
+        manifest["title"] = normalized
+    if folder is not None:
+        normalized_folder = str(folder).strip().strip("/")[:100]
+        if normalized_folder and any(part in {".", ".."} for part in normalized_folder.split("/")):
+            raise ValueError("Invalid Library folder name.")
+        manifest["folder"] = normalized_folder
+    if tags is not None:
+        if not isinstance(tags, list) or len(tags) > 20:
+            raise ValueError("A file may have up to 20 tags.")
+        clean_tags = []
+        for tag in tags:
+            value = str(tag).strip()[:32]
+            if value and value not in clean_tags:
+                clean_tags.append(value)
+        manifest["tags"] = clean_tags
+    if trashed is True:
+        manifest["trashed_at"] = datetime.now(timezone.utc).isoformat()
+    elif trashed is False:
+        manifest["trashed_at"] = None
+    manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
+    return _serialize(owner_id, manifest)
+
+
+def attach_artifact_export(
+    owner_id: str,
+    artifact_id: str,
+    file_record: dict[str, Any],
+    *,
+    expected_version: int,
+) -> dict[str, Any]:
+    """Attach a requested export to the current immutable version without changing its source."""
+    manifest = _load_manifest(owner_id, artifact_id)
+    if int(manifest.get("version") or 1) != int(expected_version):
+        raise RuntimeError("The artifact changed during export. Refresh it and export again.")
+    file_id = str(file_record.get("file_id") or file_record.get("id") or "")
+    _meta_path, metadata = _file_metadata(owner_id, file_id)
+    fmt = _format_for(str(metadata.get("filename") or file_record.get("filename") or ""))
+    manifest.setdefault("format_files", {})[fmt] = file_id
+    history = list(manifest.get("history") or [])
+    index = int(manifest.get("history_index", len(history) - 1))
+    if 0 <= index < len(history):
+        history[index] = {**history[index], "format_files": dict(manifest["format_files"])}
+        manifest["history"] = history
+    manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
+    manifest["download_expires_at"] = int(time.time()) + 86400
+    _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
+    return _serialize(owner_id, manifest)
 
 
 def refresh_artifact_downloads(
@@ -437,11 +554,14 @@ def register_artifact_version(
     *,
     preview: Any,
     primary_file_id: str | None = None,
+    allow_user_editing: bool = False,
 ) -> dict[str, Any]:
     """Append a new immutable file set to an artifact; never overwrite an earlier export."""
     manifest = _load_manifest(owner_id, artifact_id)
-    if manifest.get("edit_state") == "user_editing":
+    if manifest.get("edit_state") == "user_editing" and not allow_user_editing:
         raise PermissionError("The artifact is currently being edited by the user. AI changes are paused.")
+    if allow_user_editing and manifest.get("edit_state") != "user_editing":
+        raise PermissionError("Open the artifact in Studio before saving editor changes.")
     format_files, primary_format = _stored_format_files(owner_id, file_records)
     for format_name, file_id in format_files.items():
         meta_path, metadata = _file_metadata(owner_id, file_id)
