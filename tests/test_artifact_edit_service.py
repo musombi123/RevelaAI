@@ -148,3 +148,27 @@ def test_artifact_without_source_fails_safely(tmp_path, monkeypatch):
     with pytest.raises(artifact_edit_service.ArtifactEditError) as error:
         artifact_edit_service.propose_artifact_edit("edit-user", artifact["id"], "Rename the function")
     assert error.value.code == "ARTIFACT_SOURCE_NOT_EDITABLE"
+
+
+def test_plain_text_and_markdown_renderers_preserve_document_sections_and_tables():
+    payload = {
+        "title": "Project brief",
+        "sections": [{
+            "heading": "Overview",
+            "level": 2,
+            "paragraphs": ["A clear introduction."],
+            "tables": [{"headers": ["Item", "Value"], "rows": [["Users", "120"]]}],
+        }],
+    }
+
+    markdown = artifact_edit_service._document_text_payload(payload, markdown=True)
+    plain_text = artifact_edit_service._document_text_payload(payload, markdown=False)
+
+    assert "# Project brief" in markdown
+    assert "## Overview" in markdown
+    assert "| Item | Value |" in markdown
+    assert "| Users | 120 |" in markdown
+    assert "Project brief" in plain_text
+    assert "Overview" in plain_text
+    assert "Item\\tValue" in plain_text
+    assert "Users\\t120" in plain_text
