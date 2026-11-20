@@ -363,3 +363,18 @@ def test_image_edit_creates_the_requested_export_and_png_preview(
     else:
         assert result["additional_files"][0]["filename"].endswith(".png")
         assert result["additional_files"][0]["mime_type"] == "image/png"
+
+
+
+def test_named_webp_export_is_rejected_instead_of_falling_back_to_png():
+    from fastapi import HTTPException
+
+    body = workspace.WorkspaceExecuteInput(
+        task="auto",
+        prompt="Generate a WEBP image for the website.",
+    )
+    with pytest.raises(HTTPException) as exc:
+        workspace._task_for(body)
+    assert exc.value.status_code == 415
+    assert exc.value.detail["code"] == "EXPORT_FORMAT_NOT_SUPPORTED"
+    assert exc.value.detail["extension"] == ".webp"
