@@ -356,7 +356,10 @@ def create_artifact_file(
     )
 
 
-def register_image_asset(owner_id: str, asset: dict[str, Any], title: str) -> dict[str, Any]:
+def register_image_asset(
+    owner_id: str, asset: dict[str, Any], title: str, *,
+    preferred_format: str | None = None,
+) -> dict[str, Any]:
     """Copy image-service outputs into the signed artifact store and group all formats."""
     from services.runtime_config import IMAGE_DIR
 
@@ -395,13 +398,24 @@ def register_image_asset(owner_id: str, asset: dict[str, Any], title: str) -> di
     artifact_type = "logo" if "logo" in request_text or template == "logo_sheet" else (
         "banner" if "banner" in request_text or kind == "banner" else "image"
     )
+    preferred_extension = "." + str(preferred_format or "").strip().lower().removeprefix(".")
+    if preferred_extension == ".jpeg":
+        preferred_extension = ".jpg"
     primary_record = next(
         (
             item for item in stored_files
-            if Path(str(item.get("filename") or "")).suffix.lower() in {".png", ".jpg", ".jpeg"}
+            if Path(str(item.get("filename") or "")).suffix.lower() == preferred_extension
         ),
         None,
-    )
+    ) if preferred_extension else None
+    if primary_record is None:
+        primary_record = next(
+            (
+                item for item in stored_files
+                if Path(str(item.get("filename") or "")).suffix.lower() in {".png", ".jpg", ".jpeg"}
+            ),
+            None,
+        )
     if primary_record is None:
         primary_record = next(
             (item for item in stored_files if str(item.get("filename", "")).lower().endswith(".png")),

@@ -219,7 +219,9 @@ def generate_image_asset(
         raise ValueError("The requested image canvas exceeds safe rendering limits.")
     seed = options.get("seed")
     is_design = bool(DESIGN_REQUEST_RE.search(planning_request))
-    is_diagram = plan.get("kind") == "diagram" and not is_design
+    # The native SVG designer is used only when SVG is the requested primary format.
+    # Raster/PDF requests must pass through a renderer that actually emits those formats.
+    is_diagram = plan.get("kind") == "diagram" and not is_design and options.get("output_format") == "svg"
     downloads: dict[str, str] = {}
     brief = None
     image: Image.Image | None = None
