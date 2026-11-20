@@ -7,6 +7,7 @@ Every privileged adapter keeps its owning Core/Guardian authorization boundary.
 from __future__ import annotations
 
 import importlib.util
+import logging
 import json
 import os
 import re
@@ -20,6 +21,8 @@ from ai.usect_zero_tools import TOOL_CATALOG as ZERO_TOOL_CATALOG, execute_tool 
 from ai.tool_registry import _gemini_schema_subset
 from ai.context_guardian_adapters import prepare_tool_workload
 from ai.workspace_tool_adapters import WORKSPACE_TOOL_DECLARATIONS, required_tool_names, _dispatch_workspace_tool
+
+logger = logging.getLogger("revelaai.gemini_tool_gateway")
 
 MAX_TOOL_CALLS_PER_TURN = 3
 MAX_ARGUMENT_BYTES = 24_000
@@ -367,34 +370,50 @@ def _operator_allowed(user_id: str | None) -> bool:
         return False
 
 
-def _automation_entitlement(authorization: str) -> dict[str, Any] | None:
+def _automation_entitlement(authorization: str, request_id: str = "") -> dict[str, Any] | None:
     """Reuse the authoritative RevelaCode Smart AI automation entitlement."""
     try:
         from services.revenue_entitlements import check_entitlement
         _value, error = check_entitlement(
-            authorization, hub="smart_ai", feature="automation"
+            authorization, hub="smart_ai", feature="automation", request_id=request_id
         )
-        _mark("core_billing", "verify_gemini_tool_automation_entitlement", "success" if error is None else "blocked")
+        _mark(
+            "core_billing",
+            "verify_gemini_tool_automation_entitlement",
+            "success" if error is None else ("denied" if getattr(error, "status_code", 503) == 402 else "unavailable"),
+        )
         if error is None:
             return None
         try:
             payload = json.loads(error.body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError, AttributeError):
             payload = {}
+        http_status = int(getattr(error, "status_code", 503))
         return {
-            "status": "blocked",
+            "status": "blocked" if http_status in {401, 402, 403} else "unavailable",
             "executed": False,
             "reason": str(payload.get("code") or "automation_entitlement_required"),
-            "message": str(payload.get("message") or "The AI automation entitlement is required."),
-            "http_status": int(getattr(error, "status_code", 402)),
+            "error_code": str(payload.get("error_code") or (
+                "ENTITLEMENT_DENIED" if http_status == 402 else
+                "ENTITLEMENT_AUTHENTICATION_FAILED" if http_status in {401, 403} else
+                "ENTITLEMENT_VERIFICATION_UNAVAILABLE"
+            )),
+            "stage": str(payload.get("stage") or "entitlement_verification"),
+            "message": str(payload.get("message") or "The AI automation entitlement could not be verified."),
+            "http_status": http_status,
+            "retryable": http_status >= 500,
         }
     except Exception as exc:
+        logger.exception("Gemini automation entitlement check failed")
         return {
             "status": "unavailable",
             "executed": False,
             "reason": "automation_entitlement_unavailable",
+            "error_code": "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
+            "stage": "entitlement_verification",
             "error_type": type(exc).__name__,
             "http_status": 503,
+            "retryable": True,
         }
 
 
@@ -553,7 +572,7 @@ def _record_usage_and_audit(user_id: str, tool_name: str, status: str, latency_m
             _mark("core_meter", "record_usage", "degraded")
 
 
-def _dispatch_gemini_tool_impl(name: str, arguments: dict[str, Any], *, user_id: str | None, authorization: str = "") -> dict[str, Any]:
+def _dispatch_gemini_tool_impl(name: str, arguments: dict[str, Any], *, user_id: str | None, authorization: str = "", request_id: str = "") -> dict[str, Any]:
     """Dispatch one Gemini function call through the named owning core."""
     started = time.monotonic()
     tool_name = str(name or "").strip()
@@ -577,13 +596,13 @@ def _dispatch_gemini_tool_impl(name: str, arguments: dict[str, Any], *, user_id:
             "revelaai_disaster_diagnostic",
         }
         if tool_name in entitlement_tools:
-            entitlement = _automation_entitlement(authorization)
+            entitlement = _automation_entitlement(authorization, request_id=request_id)
             if entitlement is not None:
                 return {"tool": tool_name, **entitlement}
 
         if tool_name in {item["name"] for item in WORKSPACE_TOOL_DECLARATIONS}:
             outcome = _dispatch_workspace_tool(
-                tool_name, args, user_id=user_id, authorization=authorization
+                tool_name, args, user_id=user_id, authorization=authorization, request_id=request_id
             )
             _mark("workspace_runtime", tool_name, str(outcome.get("status") or "unknown"))
             return outcome
@@ -841,7 +860,7 @@ def mark_core_usage(core: str, operation: str, status: str = "success") -> None:
         _mark(core, operation, status)
 
 
-def dispatch_gemini_tool(name: str, arguments: dict[str, Any], *, user_id: str | None, authorization: str = "") -> dict[str, Any]:
+def dispatch_gemini_tool(name: str, arguments: dict[str, Any], *, user_id: str | None, authorization: str = "", request_id: str = "") -> dict[str, Any]:
     """Dispatch, then meter and audit the actual outcome without logging payloads."""
     started = time.monotonic()
     try:
@@ -869,7 +888,7 @@ def dispatch_gemini_tool(name: str, arguments: dict[str, Any], *, user_id: str |
                 "side_effects_allowed": guardian_plan.execution.get("side_effects_allowed") is True,
             }
         outcome = _dispatch_gemini_tool_impl(
-            name, arguments, user_id=user_id, authorization=authorization
+            name, arguments, user_id=user_id, authorization=authorization, request_id=request_id
         )
     except (TypeError, ValueError):
         guardian_telemetry = {
@@ -882,7 +901,8 @@ def dispatch_gemini_tool(name: str, arguments: dict[str, Any], *, user_id: str |
     outcome["context_processing"] = guardian_telemetry
     status = str(outcome.get("status") or "blocked")
     result = outcome.get("result") if isinstance(outcome.get("result"), dict) else {}
-    object_id = str(result.get("build_id") or result.get("proposal_id") or result.get("plan_id") or "")
+    project_result = result.get("project") if isinstance(result.get("project"), dict) else {}
+    object_id = str(result.get("build_id") or result.get("proposal_id") or result.get("plan_id") or project_result.get("project_id") or "")
     _record_usage_and_audit(
         str(user_id or ""), str(name or ""), status,
         int((time.monotonic() - started) * 1000), object_id=object_id

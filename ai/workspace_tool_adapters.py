@@ -7,12 +7,18 @@ the host filesystem by the existing artifact/project services.
 from __future__ import annotations
 
 import os
+import json
+import logging
 import re
 import time
 import uuid
 import hashlib
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from fastapi import HTTPException
+
+logger = logging.getLogger("revelaai.workspace_tools")
 
 WORKSPACE_TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
@@ -401,26 +407,94 @@ def _validate_local_change_proposal(args: dict[str, Any]) -> dict[str, Any]:
         "applied": False,
     }
 
-def _dispatch_workspace_tool(name: str, args: dict[str, Any], user_id: str | None, authorization: str) -> dict[str, Any]:
-    """Execute workspace tools with the same daily quotas as the productivity endpoints."""
+def _entitlement_payload(error: Any) -> dict[str, Any]:
+    try:
+        return json.loads(error.body.decode("utf-8")) if getattr(error, "body", None) else {}
+    except (ValueError, TypeError, UnicodeDecodeError, AttributeError):
+        return {}
+
+
+def _dispatch_workspace_tool(
+    name: str,
+    args: dict[str, Any],
+    user_id: str | None,
+    authorization: str,
+    *,
+    request_id: str = "",
+) -> dict[str, Any]:
+    """Execute a registered workspace tool with central entitlement and quota gates."""
+    started = time.monotonic()
+    trace_id = str(request_id or "").strip()[:160]
     if not user_id:
-        return {"tool": name, "status": "blocked", "executed": False, "reason": "authentication_required"}
+        return {
+            "tool": name, "status": "blocked", "executed": False,
+            "stage": "authentication", "error_code": "AUTHENTICATION_REQUIRED",
+            "reason": "authentication_required",
+        }
+
     from fastapi_routes.productivity import _enforce_limit, _plan_tier, _record
     from services.revenue_entitlements import check_entitlement
 
     entitlement, entitlement_error = check_entitlement(
-        authorization, hub="smart_ai", feature="advanced_ai", timeout_seconds=1.5
+        authorization, hub="smart_ai", feature="advanced_ai", request_id=trace_id
     )
-    if entitlement_error is not None and getattr(entitlement_error, "status_code", 503) not in {402}:
-        return {"tool": name, "status": "unavailable", "executed": False, "reason": "entitlement_verification_unavailable"}
     tier = _plan_tier(entitlement or {})
+    if entitlement_error is not None:
+        denial = _entitlement_payload(entitlement_error)
+        http_status = int(getattr(entitlement_error, "status_code", 503))
+        error_code = str(denial.get("error_code") or "")
+        if http_status == 402:
+            # Workspace execution has a documented, separately metered Free
+            # allowance. This is a product tier, not a fabricated premium grant.
+            tier = "free"
+            logger.info(
+                "Workspace tool using metered free allowance | tool=%s feature=advanced_ai request_id=%s",
+                name, trace_id or "none",
+            )
+        elif http_status in {401, 403}:
+            return {
+                "tool": name, "status": "blocked", "executed": False,
+                "stage": "entitlement_verification",
+                "error_code": error_code or "ENTITLEMENT_AUTHENTICATION_FAILED",
+                "reason": "entitlement_authentication_failed",
+                "message": str(denial.get("message") or "RevelaCode authentication could not be verified."),
+            }
+        else:
+            logger.error(
+                "Workspace tool blocked by unavailable entitlement service | tool=%s error_code=%s request_id=%s",
+                name, error_code or "ENTITLEMENT_VERIFICATION_UNAVAILABLE", trace_id or "none",
+            )
+            return {
+                "tool": name, "status": "unavailable", "executed": False,
+                "stage": "entitlement_verification",
+                "error_code": error_code or "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
+                "reason": "entitlement_verification_unavailable",
+                "message": str(denial.get("message") or "Access could not be verified. No project or artifact was generated."),
+                "retryable": True,
+            }
+
     if name == "revelaai_generate_image":
         _image_entitlement, image_error = check_entitlement(
-            authorization, hub="smart_ai", feature="image_generation", timeout_seconds=2.5
+            authorization, hub="smart_ai", feature="image_generation", request_id=trace_id
         )
         if image_error is not None:
-            return {"tool": name, "status": "blocked", "executed": False,
-                    "reason": "image_entitlement_required", "message": getattr(image_error, "body", b"").decode("utf-8", "ignore")[:500]}
+            denial = _entitlement_payload(image_error)
+            http_status = int(getattr(image_error, "status_code", 503))
+            error_code = str(denial.get("error_code") or (
+                "ENTITLEMENT_DENIED" if http_status == 402 else
+                "ENTITLEMENT_AUTHENTICATION_FAILED" if http_status in {401, 403} else
+                "ENTITLEMENT_VERIFICATION_UNAVAILABLE"
+            ))
+            return {
+                "tool": name,
+                "status": "blocked" if http_status in {401, 402, 403} else "unavailable",
+                "executed": False,
+                "stage": "entitlement_verification",
+                "error_code": error_code,
+                "reason": "image_entitlement_required" if http_status == 402 else "image_entitlement_verification_failed",
+                "message": str(denial.get("message") or "Image generation entitlement could not be verified."),
+                "retryable": http_status >= 500,
+            }
         tool_id = "image_generation"
     elif name == "revelaai_export_artifact":
         fmt = str(args.get("format") or "").lower()
@@ -428,14 +502,16 @@ def _dispatch_workspace_tool(name: str, args: dict[str, Any], user_id: str | Non
     else:
         tool_id = "workspace_execute"
 
-    started = time.monotonic()
     success = False
+    stage = "quota_enforcement"
     try:
         _enforce_limit(user_id, tool_id, tier, "UTC")
         if name == "revelaai_export_artifact":
+            stage = "artifact_generation"
             artifact = _create_export(user_id, args)
             result = {"artifact": artifact}
         elif name == "revelaai_generate_image":
+            stage = "image_generation"
             from services.artifact_service import register_image_asset
             from services.image_service import generate_image_asset
             prompt = str(args.get("prompt") or "").strip()
@@ -464,9 +540,7 @@ def _dispatch_workspace_tool(name: str, args: dict[str, Any], user_id: str | Non
                     options[key] = args[key]
             base_url = str(os.getenv("REVELAAI_PUBLIC_BASE_URL") or "").strip().rstrip("/")
             asset = generate_image_asset(
-                prompt,
-                image_options=options,
-                request_base_url=base_url or None,
+                prompt, image_options=options, request_base_url=base_url or None,
             )
             manifest = register_image_asset(
                 user_id, asset, str(args.get("title") or prompt[:100]),
@@ -478,13 +552,26 @@ def _dispatch_workspace_tool(name: str, args: dict[str, Any], user_id: str | Non
                 "image_plan": {**(asset.get("image_plan") or {}), "model": requested_model},
             }
         elif name == "revelaai_create_web_project":
+            stage = "website_project_generation"
             from services.workspace_project_service import create_web_project
             project = create_web_project(
-                user_id, args,
+                user_id,
+                args,
                 public_base_url=str(os.getenv("REVELAAI_PUBLIC_BASE_URL") or "").strip(),
+                idempotency_key=trace_id or None,
             )
+            required_fields = ("project_id", "preview_url", "zip_download_url")
+            if any(not project.get(key) for key in required_fields) or int(project.get("file_count") or 0) < 1:
+                raise RuntimeError("The project generator returned without verified project files and delivery links.")
             result = {"project": project}
+            result["execution"] = {
+                "stage": stage,
+                "status": "executed",
+                "error_code": None,
+                "request_id": trace_id or None,
+            }
         elif name == "revelaai_create_zip":
+            stage = "archive_generation"
             from services.workspace_project_service import create_workspace_zip
             archive = create_workspace_zip(
                 user_id,
@@ -497,13 +584,23 @@ def _dispatch_workspace_tool(name: str, args: dict[str, Any], user_id: str | Non
                 "file_count": archive.get("file_count"),
                 "artifact": _artifact_summary(archive.get("artifact") or {}),
             }}
+            if not result["archive"]["download_url"] or not result["archive"]["filename"]:
+                raise RuntimeError("The archive service did not return a verified downloadable ZIP.")
         elif name == "revelaai_propose_local_project_changes":
+            stage = "proposal_validation"
             result = {"proposal": _validate_local_change_proposal(args)}
             success = True
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            logger.info(
+                "Workspace tool completed | tool=%s stage=%s status=proposed elapsed_ms=%s request_id=%s",
+                name, stage, elapsed_ms, trace_id or "none",
+            )
             return {
                 "tool": name,
                 "status": "proposed",
                 "executed": False,
+                "stage": stage,
+                "error_code": None,
                 "result": result,
                 "safety": {
                     "stored_in_local_filesystem": False,
@@ -513,16 +610,90 @@ def _dispatch_workspace_tool(name: str, args: dict[str, Any], user_id: str | Non
                 },
             }
         else:
-            return {"tool": name, "status": "blocked", "executed": False, "reason": "unknown_workspace_tool"}
+            return {
+                "tool": name, "status": "blocked", "executed": False,
+                "stage": "tool_resolution", "error_code": "UNKNOWN_WORKSPACE_TOOL",
+                "reason": "unknown_workspace_tool",
+            }
         success = True
-        return {"tool": name, "status": "executed", "executed": True, "result": result,
-                "safety": {"stored_in_local_filesystem": True, "binary_mongo_storage": False,
-                           "source_execution": False, "human_review_recommended": True}}
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        logger.info(
+            "Workspace tool completed | tool=%s stage=%s status=executed elapsed_ms=%s request_id=%s",
+            name, stage, elapsed_ms, trace_id or "none",
+        )
+        return {
+            "tool": name,
+            "status": "executed",
+            "executed": True,
+            "stage": stage,
+            "error_code": None,
+            "request_id": trace_id or None,
+            "result": result,
+            "safety": {
+                "stored_in_local_filesystem": True,
+                "binary_mongo_storage": False,
+                "source_execution": False,
+                "human_review_recommended": True,
+            },
+        }
+    except HTTPException as exc:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        code = str(detail.get("code") or (
+            "WORKSPACE_QUOTA_UNAVAILABLE" if exc.status_code >= 500 else
+            "WORKSPACE_QUOTA_LIMIT_REACHED" if exc.status_code == 429 else
+            "WORKSPACE_PLAN_NOT_ENABLED"
+        ))
+        logger.warning(
+            "Workspace tool rejected by quota/control gate | tool=%s status=%s code=%s elapsed_ms=%s request_id=%s",
+            name, exc.status_code, code, elapsed_ms, trace_id or "none",
+        )
+        return {
+            "tool": name,
+            "status": "unavailable" if exc.status_code >= 500 else "blocked",
+            "executed": False,
+            "stage": stage,
+            "error_code": code,
+            "reason": "workspace_quota_or_control_gate",
+            "message": str(detail.get("message") or (detail if isinstance(exc.detail, str) else "The workspace allowance or platform control did not permit this operation.")),
+            "retryable": exc.status_code >= 500,
+            "request_id": trace_id or None,
+        }
     except Exception as exc:
-        return {"tool": name, "status": "failed", "executed": False,
-                "reason": "workspace_tool_failed", "message": str(exc)[:500], "error_type": type(exc).__name__}
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        logger.exception(
+            "Workspace tool failed | tool=%s stage=%s error_type=%s elapsed_ms=%s request_id=%s",
+            name, stage, type(exc).__name__, elapsed_ms, trace_id or "none",
+        )
+        from services.workspace_project_service import WorkspaceProjectInProgress
+        if isinstance(exc, WorkspaceProjectInProgress):
+            return {
+                "tool": name,
+                "status": "unavailable",
+                "executed": False,
+                "stage": stage,
+                "error_code": "PROJECT_CREATION_IN_PROGRESS",
+                "reason": "idempotent_project_request_in_progress",
+                "message": "This project request is already being processed. Retry using the same request.",
+                "retryable": True,
+                "request_id": trace_id or None,
+            }
+        return {
+            "tool": name,
+            "status": "failed",
+            "executed": False,
+            "stage": stage,
+            "error_code": "WORKSPACE_TOOL_EXECUTION_FAILED",
+            "reason": "workspace_tool_failed",
+            "message": "The workspace tool did not complete successfully. No success is being reported.",
+            "error_type": type(exc).__name__,
+            "request_id": trace_id or None,
+        }
     finally:
         try:
             _record(user_id, tool_id, "GLOBAL", started, success)
         except Exception:
-            pass
+            logger.exception(
+                "Workspace usage metering failed | tool=%s request_id=%s",
+                name, trace_id or "none",
+            )

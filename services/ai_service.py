@@ -1116,6 +1116,7 @@ def process_message(
     allow_genesis_tools: bool = False,
     allow_automation_tools: bool = False,
     authorization: str = "",
+    request_id: str = "",
 ) -> dict:
     """
     Execute the RevelaAI intelligence pipeline.
@@ -2065,7 +2066,7 @@ def process_message(
             if is_gateway_tool(name):
                 general_outcomes.append(
                     dispatch_gemini_tool(
-                        name, arguments, user_id=user_id, authorization=authorization
+                        name, arguments, user_id=user_id, authorization=authorization, request_id=request_id
                     )
                 )
             elif name.startswith("genesis_"):

@@ -324,7 +324,7 @@ def _ai_sync(
             authorization,
             hub="smart_ai",
             feature="long_memory",
-            timeout_seconds=1.0,
+            request_id=request_id,
         )
         if memory_entitlement_error is not None:
             memory_user_oid = None
@@ -347,6 +347,7 @@ def _ai_sync(
             authorization,
             hub="smart_ai",
             feature="document_analysis",
+            request_id=request_id,
         )
         if entitlement_error is not None:
             return entitlement_error
@@ -437,7 +438,7 @@ def _ai_sync(
                 authorization,
                 hub="smart_ai",
                 feature="automation",
-                timeout_seconds=1.0,
+                request_id=request_id,
             )
             if tool_entitlement_error is not None:
                 return tool_entitlement_error
@@ -460,6 +461,7 @@ def _ai_sync(
                 authorization,
                 hub="smart_ai",
                 feature="image_generation",
+                request_id=request_id,
             )
             if entitlement_error is not None:
                 return entitlement_error
@@ -502,6 +504,7 @@ def _ai_sync(
                 allow_genesis_tools=allow_genesis_tools,
                 allow_automation_tools=allow_automation_tools,
                 authorization=authorization,
+                request_id=request_id,
             )
 
         if not isinstance(ai_result, dict):
@@ -516,6 +519,7 @@ def _ai_sync(
                     authorization,
                     hub="smart_ai",
                     feature="image_generation",
+                    request_id=request_id,
                 )
                 if entitlement_error is not None:
                     return entitlement_error

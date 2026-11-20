@@ -81,7 +81,7 @@ def _identity(request: Request, payload: dict[str, Any] | None = None) -> tuple[
 def _entitlement(request: Request) -> dict[str, Any]:
     info, _error = check_entitlement(
         request.headers.get("Authorization", ""),
-        hub="smart_ai", feature="advanced_ai", timeout_seconds=2.5,
+        hub="smart_ai", feature="advanced_ai", request_id=getattr(request.state, "request_id", None),
     )
     return info if isinstance(info, dict) else {"allowed": False, "tier": "free"}
 

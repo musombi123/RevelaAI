@@ -65,3 +65,22 @@ The project IDE includes a CodeMirror editor, file navigator, isolated HTML prev
 - Flux image generation requires the backend Pollinations secret and an available model/balance.
 - A configured=true check confirms configuration presence only; a real tool invocation is still needed to prove provider credentials and quota.
 - Files created on a Render ephemeral filesystem will be lost when that instance is replaced. Configure the persistent disk before relying on long-term artifact retention.
+
+
+## Entitlement verification and workspace tool execution
+
+Workspace and premium tool execution use the authoritative RevelaCode endpoint:
+
+    GET {REVELACODE_BACKEND_URL}/api/revenue/entitlements?hub=smart_ai&feature=<feature>
+
+The service forwards the caller's existing Bearer token. It does not create entitlements or infer a paid grant locally. Temporary network errors/timeouts and upstream 408, 425, 429 or 5xx responses receive a bounded retry (default two retries, with exponential backoff). Tune only when operational evidence supports it:
+
+    REVELAAI_ENTITLEMENT_TIMEOUT_SECONDS=4.0
+    REVELAAI_ENTITLEMENT_MAX_RETRIES=2
+    REVELAAI_ENTITLEMENT_RETRY_BACKOFF_SECONDS=0.25
+
+A confirmed plan denial returns `ENTITLEMENT_DENIED`; an unavailable or invalid verifier response returns `ENTITLEMENT_VERIFICATION_UNAVAILABLE`. Authentication failures remain separately identified. Premium operations do not begin when verification is unavailable. The Free workspace tools remain available only within the existing productivity quota; this is not a premium entitlement fallback. Image generation remains protected by its own image-generation entitlement.
+
+The AI request ID is propagated to entitlement and tool logs. Website project requests use that ID, scoped to the authenticated owner, as an idempotency key. The generator verifies its manifest, project files and delivery links before it returns success; repeat requests return the same verified project instead of generating another one.
+
+For an outage, correlate the RevelaAI log entry by request ID, then inspect the configured `REVELACODE_BACKEND_URL` service's application logs, database connectivity and `/api/revenue/entitlements` latency/status. Repository access cannot establish the live backend cause or verify deployment credentials. Never disable the entitlement gateway or treat an outage as an entitlement grant.
