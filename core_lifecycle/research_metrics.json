@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "research_mode": true,
+  "production_mode": false,
+  "status": "not_run",
+  "source": "sandbox acceptance suite has not been executed",
+  "generations": [],
+  "summary": {
+    "attacks_faced": null,
+    "attacks_blocked": null,
+    "new_tools_born": null,
+    "offline_days": null,
+    "user_data_lost": null
+  },
+  "notes": [
+    "No benchmark observations are recorded yet.",
+    "Null means unmeasured; it is not zero.",
+    "No synthetic G1/G2/G3 performance figures are presented as experimental results.",
+    "user_data_lost is not independently measurable by the server without device attestation."
+  ]
+}

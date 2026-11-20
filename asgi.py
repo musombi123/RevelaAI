@@ -51,6 +51,7 @@ from fastapi_routes.vision import router as vision_router
 from fastapi_routes.agrodoctor import router as agrodoctor_router
 from fastapi_routes.voice import router as voice_router
 from fastapi_routes.rtb import router as rtb_router
+from core_lifecycle.routes import router as core_lifecycle_router
 from revelai.core.rtb_scheduler import rtb_monitor_loop
 from fastapi_routes.whatsapp import router as whatsapp_router
 
@@ -62,6 +63,7 @@ logger = logging.getLogger("revelaai.asgi")
 
 _daily_learning_task: asyncio.Task | None = None
 _rtb_monitor_task: asyncio.Task | None = None
+_lifecycle_expiry_task: asyncio.Task | None = None
 
 
 def _seconds_until_daily_learning(now: datetime | None = None) -> float:
@@ -288,6 +290,40 @@ async def start_rtb_monitor() -> None:
         _rtb_monitor_task = asyncio.create_task(rtb_monitor_loop(), name="revelaai-rtb-monitor")
 
 
+@app.on_event("startup")
+async def start_lifecycle_expiry_scheduler() -> None:
+    """Run bounded lease checks once on startup and then every 24 hours."""
+    global _lifecycle_expiry_task
+    enabled = os.getenv("REVELAAI_LIFECYCLE_SCHEDULER_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+    if not enabled or (_lifecycle_expiry_task is not None and not _lifecycle_expiry_task.done()):
+        return
+
+    async def _loop():
+        from core_lifecycle.service import check_expiry
+        while True:
+            try:
+                await asyncio.to_thread(check_expiry)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Core Lifecycle expiry check unavailable | error_type=%s", type(exc).__name__)
+            await asyncio.sleep(24 * 60 * 60)
+
+    _lifecycle_expiry_task = asyncio.create_task(_loop(), name="revelaai-core-lifecycle-expiry")
+
+
+@app.on_event("shutdown")
+async def stop_lifecycle_expiry_scheduler() -> None:
+    global _lifecycle_expiry_task
+    if _lifecycle_expiry_task is not None:
+        _lifecycle_expiry_task.cancel()
+        try:
+            await _lifecycle_expiry_task
+        except asyncio.CancelledError:
+            pass
+        _lifecycle_expiry_task = None
+
+
 @app.on_event("shutdown")
 async def stop_rtb_monitor() -> None:
     global _rtb_monitor_task
@@ -402,23 +438,4 @@ app.include_router(agrodoctor_router)
 app.include_router(whatsapp_router)
 app.include_router(voice_router)
 app.include_router(rtb_router)
-
-# Wrap the fully configured FastAPI app rather than relying on user-middleware
-# ordering. The outer wrapper also adds CORS headers to 500 responses generated
-# by Starlette's ServerErrorMiddleware, so the browser can read the real failure.
-fastapi_app = app
-app = CORSMiddleware(
-    fastapi_app,
-    allow_origins=list(CORS_ORIGINS),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=[
-        "Content-Type",
-        "Authorization",
-        "X-Revela-License",
-        "userId",
-        "X-User-ID",
-        "X-Session-ID",
-        "X-Request-ID",
-    ],
-)
+app.include_router(core_lifecycle_router)
