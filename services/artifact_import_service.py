@@ -62,102 +62,140 @@ def _sections_from_text(text: str, markdown: bool = False) -> list[dict[str, Any
 
 def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
     from docx import Document
+    from docx.oxml.ns import qn
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
 
     document = Document(io.BytesIO(content))
-    sections: list[dict[str, Any]] = []
-    current = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
-    native_editable = len(document.paragraphs) <= 2_000
-    if not native_editable:
-        native_warnings = ["The document exceeds the 2,000-paragraph native editor limit. The original is preserved in read-only mode."]
-    else:
-        native_warnings = []
-    for paragraph in document.paragraphs[:2_000]:
-        if len(str(paragraph.text or "")) > 12_000:
-            native_editable = False
-            native_warnings.append("A paragraph exceeds the 12,000-character native editor limit. The original is preserved in read-only mode.")
-        value = _bounded_text(paragraph.text, 12_000)
-        if not value.strip():
-            continue
-        style = str(getattr(paragraph.style, "name", "") or "")
-        if style.lower().startswith("heading"):
-            if current["heading"] or current["paragraphs"] or current["tables"]:
-                sections.append(current)
-            try:
-                level = max(1, min(3, int(re.search(r"\d+", style).group(0))))
-            except (AttributeError, ValueError):
-                level = 1
-            current = {"heading": value[:180], "level": level, "paragraphs": [], "tables": []}
-        else:
-            if len(current["paragraphs"]) >= 40:
-                sections.append(current)
-                current = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
-            current["paragraphs"].append(value)
-    if current["heading"] or current["paragraphs"]:
-        sections.append(current)
-    if len(sections) >= 80:
+    paragraph_count = len(document.paragraphs)
+    table_count = len(document.tables)
+    native_editable = paragraph_count <= 2_000 and table_count <= 80
+    warnings: list[str] = []
+    if paragraph_count > 2_000:
+        warnings.append("The document exceeds the 2,000-paragraph native editor limit. The original is preserved in read-only mode.")
+    if table_count > 80:
+        warnings.append("The document contains more than 80 tables. The original is preserved in read-only mode.")
+
+    images_present = bool(getattr(document, "inline_shapes", []))
+    try:
+        images_present = images_present or bool(document.element.body.xpath(".//w:drawing"))
+    except Exception:
+        pass
+    if images_present:
         native_editable = False
-        native_warnings.append("The document exceeds the 80-section native editor limit. The original is preserved in read-only mode.")
+        warnings.append("Embedded pictures or drawing objects are preserved in the original but are not yet round-tripped by the native editor.")
+
+    for section in document.sections:
+        regions = (
+            section.header, section.footer, section.first_page_header,
+            section.first_page_footer, section.even_page_header, section.even_page_footer,
+        )
+        has_text = any(
+            paragraph.text.strip()
+            for region in regions
+            for paragraph in region.paragraphs
+        )
+        has_table = any(region.tables for region in regions)
+        has_image = any(
+            region._element.xpath(".//a:blip")
+            for region in regions
+        )
+        if has_text or has_table or has_image:
+            native_editable = False
+            warnings.append("Header or footer content is not represented in the native document editor. The original is preserved in read-only mode.")
+            break
+
+    sections: list[dict[str, Any]] = []
+    current: dict[str, Any] = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
+    parsed_paragraphs = 0
+
+    def current_has_content() -> bool:
+        return bool(current["heading"] or current["paragraphs"] or current["tables"])
+
+    def finish_section() -> None:
+        nonlocal current
+        if current_has_content():
+            sections.append(current)
+        current = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
+
+    for block in document.element.body.iterchildren():
+        if block.tag == qn("w:p"):
+            parsed_paragraphs += 1
+            paragraph = Paragraph(block, document)
+            value = _bounded_text(paragraph.text, 12_000)
+            if len(str(paragraph.text or "")) > 12_000:
+                native_editable = False
+                warnings.append("A paragraph exceeds the 12,000-character native editor limit. The original is preserved in read-only mode.")
+            if parsed_paragraphs > 2_000:
+                continue
+            if not value.strip():
+                continue
+            style = str(getattr(paragraph.style, "name", "") or "")
+            if style.lower().startswith("heading"):
+                finish_section()
+                try:
+                    level = max(1, min(3, int(re.search(r"\d+", style).group(0))))
+                except (AttributeError, ValueError):
+                    level = 1
+                current = {"heading": value[:180], "level": level, "paragraphs": [], "tables": []}
+            else:
+                if len(current["paragraphs"]) >= 40:
+                    finish_section()
+                current["paragraphs"].append(value)
+        elif block.tag == qn("w:tbl"):
+            table = Table(block, document)
+            if len(table.rows) > 500 or any(
+                len(row.cells) > 20 or any(len(cell.text or "") > 1_000 for cell in row.cells[:20])
+                for row in table.rows[:500]
+            ):
+                native_editable = False
+                warnings.append("A table exceeds the native editor's 500-row, 20-column or 1,000-character-cell limit. The original is preserved in read-only mode.")
+            if len(block.xpath(".//w:tbl")) > 1:
+                native_editable = False
+                warnings.append("Nested Word tables are not represented by the native editor. The original is preserved in read-only mode.")
+
+            rows = []
+            for row in table.rows[:500]:
+                rows.append([_bounded_text(cell.text, 1_000) for cell in row.cells[:20]])
+            if rows:
+                if len(current["tables"]) >= 4:
+                    finish_section()
+                current["tables"].append({"headers": rows[0], "rows": rows[1:]})
+
+        if len(sections) >= 80:
+            native_editable = False
+            warnings.append("The document exceeds the 80-section native editor limit. The original is preserved in read-only mode.")
+            break
+
+    finish_section()
+    if len(sections) > 80:
+        native_editable = False
+        warnings.append("The document exceeds the 80-section native editor limit. The original is preserved in read-only mode.")
+        sections = sections[:80]
     if not sections:
         sections = [{"heading": "", "level": 1, "paragraphs": [], "tables": []}]
 
-    images_present = bool(getattr(document, "inline_shapes", []))
-    if images_present:
-        native_editable = False
-        native_warnings.append("Embedded pictures are preserved in the original file but are not yet round-tripped by the native editor.")
-    if len(document.tables) > 80:
-        native_editable = False
-        native_warnings.append("The document contains more than 80 tables. The original is preserved in read-only mode.")
-    for section in document.sections:
-        if any(
-            paragraph.text.strip()
-            for region in (section.header, section.footer, section.first_page_header, section.first_page_footer, section.even_page_header, section.even_page_footer)
-            for paragraph in region.paragraphs
-        ) or any(
-            region._element.xpath(".//a:blip")
-            for region in (section.header, section.footer, section.first_page_header, section.first_page_footer, section.even_page_header, section.even_page_footer)
-        ):
-            native_editable = False
-            native_warnings.append("Header or footer content is not represented in the native document editor. The original is preserved in read-only mode.")
-            break
-        if any(region.tables for region in (section.header, section.footer, section.first_page_header, section.first_page_footer, section.even_page_header, section.even_page_footer)):
-            native_editable = False
-            native_warnings.append("Header or footer tables are not represented in the native document editor. The original is preserved in read-only mode.")
-            break
-    for table in document.tables[:80]:
-        if len(table.rows) > 500 or any(len(row.cells) > 20 for row in table.rows[:500]) or any(
-            len(cell.text or "") > 1_000 for row in table.rows[:500] for cell in row.cells[:20]
-        ):
-            native_editable = False
-            native_warnings.append("A table exceeds the native editor's 500-row, 20-column or 1,000-character-cell limit. The original is preserved in read-only mode.")
-        rows = []
-        for row in table.rows[:500]:
-            rows.append([_bounded_text(cell.text, 1_000) for cell in row.cells[:20]])
-        if rows:
-            if not sections:
-                sections = [{"heading": "", "level": 1, "paragraphs": [], "tables": []}]
-            if len(sections[-1].get("tables") or []) >= 4:
-                sections.append({"heading": "", "level": 1, "paragraphs": [], "tables": []})
-            sections[-1]["tables"].append({
-                "headers": rows[0],
-                "rows": rows[1:],
-            })
-    payload = {"title": Path("Imported document").stem, "sections": sections[:80], "document_style": "standard", "official_metadata": {}}
-    warnings = [
-        "The native editor preserves paragraph text and simple tables, not the full original Word layout or styling.",
-        *native_warnings,
+    payload = {
+        "title": "Imported document",
+        "sections": sections,
+        "document_style": "standard",
+        "official_metadata": {},
+    }
+    compatibility_warnings = [
+        "The native editor preserves paragraph text and simple tables in their original document sequence, not the full original Word layout or styling.",
+        *warnings,
     ]
     preview = {
         "type": "document",
-        "sections": sections[:80],
+        "sections": sections,
         "images_embedded": 1 if images_present else 0,
         "native_editable": native_editable,
         "compatibility": {
             "level": "partial" if native_editable else "read_only",
-            "warnings": warnings,
+            "warnings": compatibility_warnings,
         },
     }
     return payload, preview
-
 
 def _import_xlsx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
     from openpyxl import load_workbook
