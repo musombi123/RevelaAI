@@ -24,6 +24,9 @@ _CODE_LANGUAGES = {
     "csharp": (".cs", "text/x-csharp"), "c#": (".cs", "text/x-csharp"),
     "php": (".php", "application/x-httpd-php"), "ruby": (".rb", "text/x-ruby"),
     "swift": (".swift", "text/x-swift"), "kotlin": (".kt", "text/x-kotlin"),
+    "xml": (".xml", "application/xml"), "yaml": (".yaml", "application/yaml"),
+    "yml": (".yml", "application/yaml"), "toml": (".toml", "application/toml"),
+    "ini": (".ini", "text/plain"),
 }
 
 def _cell_text(value: Any) -> str:
