@@ -128,7 +128,7 @@ def _serialize(owner_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
     preferred = str(manifest.get("primary_format") or "").upper()
     if preferred not in links and formats:
         preferred = formats[0]
-    preview_format = next((name for name in ("PNG", "JPG", "SVG") if name in links), preferred)
+    preview_format = next((name for name in ("PNG", "JPG", "SVG", "PDF") if name in links), preferred)
     preview_url = links.get(preview_format)
     if preview_url:
         preview_url += "&inline=true"
@@ -384,8 +384,6 @@ def list_artifacts(
             trashed = bool(manifest.get("trashed_at"))
             if trashed and not include_trash:
                 continue
-            if not trashed and include_trash and False:
-                continue
             if wanted_type and str(manifest.get("type") or "").casefold() != wanted_type:
                 continue
             if wanted_folder is not None and str(manifest.get("folder") or "") != wanted_folder:
@@ -599,7 +597,7 @@ def register_artifact_version(
         "history_index": len(history) - 1,
         "version": version,
         "next_version": version + 1,
-        "edit_state": "idle",
+        "edit_state": "user_editing" if allow_user_editing else "idle",
         "pending_edit": None,
         "review_due": False,
         "canva_design_id": None,
