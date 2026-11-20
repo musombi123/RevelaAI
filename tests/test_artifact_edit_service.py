@@ -170,5 +170,5 @@ def test_plain_text_and_markdown_renderers_preserve_document_sections_and_tables
     assert "| Users | 120 |" in markdown
     assert "Project brief" in plain_text
     assert "Overview" in plain_text
-    assert "Item\\tValue" in plain_text
-    assert "Users\\t120" in plain_text
+    assert "Item\tValue" in plain_text
+    assert "Users\t120" in plain_text
