@@ -827,6 +827,13 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         return result
     return result
 
+def _enforce_workspace_task_quota(user_id: str, tier: str, timezone_name: str, task: str) -> None:
+    """Use the dedicated image allowance for image jobs, not the general job cap."""
+    if task in {"image", "image_edit"}:
+        return
+    _enforce_limit(user_id, "workspace_execute", tier, timezone_name)
+
+
 def _image_entitlement(request: Request):
     _details, error = check_entitlement(
         request.headers.get("Authorization", ""),
@@ -1383,10 +1390,9 @@ def execute_workspace(body: WorkspaceExecuteInput, request: Request):
     tier = _plan_tier(entitlement)
     _infer_presentation_format(body)
     task = _task_for(body)
-    # Image generation/editing uses its dedicated shared daily allowance. Do
-    # not also consume the smaller general workspace-job quota for those tasks.
-    if task not in {"image", "image_edit"}:
-        _enforce_limit(user_id, "workspace_execute", tier, _request_timezone(request))
+    _enforce_workspace_task_quota(
+        user_id, tier, _request_timezone(request), task
+    )
     safety_payload = {
         "task": task, "prompt": body.prompt[:12000], "format": body.format,
         "operations": body.operations, "dataset_present": body.dataset is not None,
