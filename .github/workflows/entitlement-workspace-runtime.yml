@@ -1,0 +1,54 @@
+name: Entitlement and Workspace Runtime Tests
+
+on:
+  pull_request:
+    paths:
+      - "services/revenue_entitlements.py"
+      - "services/workspace_project_service.py"
+      - "ai/workspace_tool_adapters.py"
+      - "ai/gemini_tool_gateway.py"
+      - "services/ai_service.py"
+      - "fastapi_routes/ai.py"
+      - "tests/test_entitlement_workspace_runtime.py"
+      - "tests/test_revenue_entitlement_gateway.py"
+      - "tests/test_workspace_project_service.py"
+      - "tests/test_workspace_tool_adapters.py"
+      - ".github/workflows/entitlement-workspace-runtime.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  entitlement-workspace-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+      - name: Install application dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Compile changed execution modules
+        run: >-
+          python -m py_compile
+          services/revenue_entitlements.py
+          services/workspace_project_service.py
+          ai/workspace_tool_adapters.py
+          ai/gemini_tool_gateway.py
+          services/ai_service.py
+          fastapi_routes/ai.py
+      - name: Run entitlement and workspace regression suite
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: >-
+          pytest -q
+          tests/test_entitlement_workspace_runtime.py
+          tests/test_revenue_entitlement_gateway.py
+          tests/test_workspace_project_service.py
+          tests/test_workspace_tool_adapters.py
