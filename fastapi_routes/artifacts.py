@@ -317,7 +317,7 @@ class ArtifactContentSaveInput(BaseModel):
 
 
 class ArtifactExportInput(BaseModel):
-    format: str = Field(pattern="^(DOCX|PDF|XLSX|CSV|PPTX|TXT|JS|JSX|TS|TSX|PY|HTML|CSS|JSON|SQL)$")
+    format: str = Field(pattern="^(DOCX|PDF|XLSX|CSV|PPTX|PNG|JPG|JPEG|TXT|JS|JSX|TS|TSX|PY|HTML|CSS|JSON|SQL)$")
     expected_version: int = Field(ge=1)
 
 
