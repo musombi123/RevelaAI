@@ -672,11 +672,12 @@ def export_artifact_format(
                 raise ValueError("Choose the original source-code format or TXT.")
             import mimetypes
             code = str(payload.get("source") or "")
+            export_extension = ".txt" if requested == "TXT" else extension
             record = _write_artifact(
-                owner_id, code.encode("utf-8"), _safe_name(title, extension),
-                mimetypes.guess_type("source" + extension)[0] or "text/plain",
+                owner_id, code.encode("utf-8"), _safe_name(title, export_extension),
+                mimetypes.guess_type("source" + export_extension)[0] or "text/plain",
                 preview={"type": "code", "source_preview": code[:20_000]},
-                retention_seconds=86400,
+                retention_seconds=7 * 86400,
             )
         else:
             raise ArtifactEditError("EXPORT_FORMAT_UNSUPPORTED", f"{requested or 'That'} export format is not supported for this artifact type.", 422)
