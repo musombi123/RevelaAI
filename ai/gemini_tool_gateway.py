@@ -370,12 +370,12 @@ def _operator_allowed(user_id: str | None) -> bool:
         return False
 
 
-def _automation_entitlement(authorization: str) -> dict[str, Any] | None:
+def _automation_entitlement(authorization: str, request_id: str = "") -> dict[str, Any] | None:
     """Reuse the authoritative RevelaCode Smart AI automation entitlement."""
     try:
         from services.revenue_entitlements import check_entitlement
         _value, error = check_entitlement(
-            authorization, hub="smart_ai", feature="automation"
+            authorization, hub="smart_ai", feature="automation", request_id=request_id
         )
         _mark(
             "core_billing",
@@ -596,7 +596,7 @@ def _dispatch_gemini_tool_impl(name: str, arguments: dict[str, Any], *, user_id:
             "revelaai_disaster_diagnostic",
         }
         if tool_name in entitlement_tools:
-            entitlement = _automation_entitlement(authorization)
+            entitlement = _automation_entitlement(authorization, request_id=request_id)
             if entitlement is not None:
                 return {"tool": tool_name, **entitlement}
 
