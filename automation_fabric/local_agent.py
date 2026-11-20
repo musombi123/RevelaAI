@@ -130,6 +130,10 @@ def create_local_app(token: str | None = None) -> FastAPI:
             response.headers["Vary"] = "Origin"
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
             response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+            # Chromium's Private Network Access preflight needs an explicit
+            # opt-in before an HTTPS app can call its own loopback companion.
+            if request.headers.get("Access-Control-Request-Private-Network", "").lower() == "true":
+                response.headers["Access-Control-Allow-Private-Network"] = "true"
             response.headers["Access-Control-Max-Age"] = "300"
             return response
 
