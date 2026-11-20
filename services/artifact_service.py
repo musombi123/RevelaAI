@@ -693,12 +693,20 @@ def clear_artifact_edit_proposal(owner_id: str, artifact_id: str) -> dict[str, A
     return _serialize(owner_id, manifest)
 
 
-def move_artifact_history(owner_id: str, artifact_id: str, direction: str) -> dict[str, Any]:
+def move_artifact_history(
+    owner_id: str,
+    artifact_id: str,
+    direction: str,
+    *,
+    allow_user_editing: bool = False,
+) -> dict[str, Any]:
     if direction not in {"undo", "redo"}:
         raise ValueError("Choose undo or redo.")
     manifest = _load_manifest(owner_id, artifact_id)
-    if manifest.get("edit_state") == "user_editing":
+    if manifest.get("edit_state") == "user_editing" and not allow_user_editing:
         raise PermissionError("Return from the user editor before using AI version history.")
+    if allow_user_editing and manifest.get("edit_state") != "user_editing":
+        raise PermissionError("Open the artifact in Studio before restoring a version.")
     if manifest.get("edit_state") == "ai_editing" and manifest.get("pending_edit"):
         raise PermissionError("Confirm or cancel the pending AI proposal before changing versions.")
     history = list(manifest.get("history") or [])
@@ -718,7 +726,7 @@ def move_artifact_history(owner_id: str, artifact_id: str, direction: str) -> di
         "format_files": dict(snapshot.get("format_files") or {}),
         "primary_format": str(snapshot.get("primary_format") or ""),
         "preview": snapshot.get("preview"),
-        "edit_state": "idle",
+        "edit_state": "user_editing" if allow_user_editing else "idle",
         "pending_edit": None,
         "review_due": False,
         "canva_design_id": None,
@@ -730,9 +738,10 @@ def move_artifact_history(owner_id: str, artifact_id: str, direction: str) -> di
         "download_expires_at": renewed_expiry,
     })
     _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
-    try:
-        from services.canva_service import auto_import_artifact
-        auto_import_artifact(owner_id, artifact_id)
-    except Exception:
-        pass
+    if not allow_user_editing:
+        try:
+            from services.canva_service import auto_import_artifact
+            auto_import_artifact(owner_id, artifact_id)
+        except Exception:
+            pass
     return _serialize(owner_id, manifest)
