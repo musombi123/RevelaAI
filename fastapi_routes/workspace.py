@@ -323,6 +323,81 @@ def _multiple_document_payload(
     return normalized, provider
 
 
+def _presentation_payload(
+    body: WorkspaceExecuteInput, fallback_title: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+    """Require validated, structured slide content before creating a PPTX file."""
+    provider: dict[str, Any]
+    title = _safe_title(body, fallback_title)
+    if body.slides is not None:
+        slides = body.slides
+        provider = {"provider": "user_supplied_structured_content", "model": None}
+    else:
+        generated, provider = _guardian_model_text(
+            body.prompt
+            + "\n\nCreate the complete content for a professional PowerPoint slide deck. "
+            + "Return strict JSON only, with exactly these top-level keys: title, slides. "
+            + "slides must be an array of 4 to 20 slide objects. Every slide object must contain "
+            + "a concise title and a bullets array with 2 to 6 concise, useful bullet strings. "
+            + "The first slide may also contain a short subtitle. Use a clear narrative arc: "
+            + "opening, context, key ideas or capabilities, practical examples, responsible use, "
+            + "and conclusion where relevant. Keep one central idea per slide; avoid paragraphs, "
+            + "generic filler, repeated content, and instructions to copy this outline into another "
+            + "tool. Preserve all user-supplied facts exactly. Do not invent statistics, sources, "
+            + "citations, prices, endorsements, capabilities, integrations, or results. "
+            + "If a capability is conditional or its availability is uncertain, describe it as "
+            + "subject to account permissions and current configuration. The result must be "
+            + "ready to render as actual slides, not merely an outline or prose response.",
+            source_id="workspace-powerpoint",
+            source_content=body.prompt,
+            source_kind="document",
+            filename="workspace-powerpoint-brief.txt",
+        )
+        payload = extract_json(generated)
+        slides = payload.get("slides") if isinstance(payload, dict) else None
+        if isinstance(payload, dict) and not body.title:
+            title = str(payload.get("title") or title).strip()[:180] or title
+
+    if not isinstance(slides, list) or not slides or len(slides) > 80:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "code": "POWERPOINT_SLIDE_SCHEMA_INVALID",
+                "message": "The presentation generator did not return a valid structured slide deck. No PowerPoint file was created; retry the request.",
+            },
+        )
+
+    normalized: list[dict[str, Any]] = []
+    for index, item in enumerate(slides):
+        if not isinstance(item, dict):
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "POWERPOINT_SLIDE_INVALID", "message": f"Slide {index + 1} is not a valid slide object. No PowerPoint file was created."},
+            )
+        slide_title = str(item.get("title") or "").strip()[:180]
+        raw_bullets = item.get("bullets")
+        if not slide_title or not isinstance(raw_bullets, list):
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "POWERPOINT_SLIDE_INVALID", "message": f"Slide {index + 1} is missing a title or bullet list. No PowerPoint file was created."},
+            )
+        bullets = [str(value).strip()[:500] for value in raw_bullets if str(value).strip()]
+        if len(bullets) < 1 or len(bullets) > 12:
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "POWERPOINT_SLIDE_BULLETS_INVALID", "message": f"Slide {index + 1} must contain between 1 and 12 usable bullets. No PowerPoint file was created."},
+            )
+        slide = {"title": slide_title, "bullets": bullets}
+        subtitle = str(item.get("subtitle") or "").strip()
+        if subtitle:
+            slide["subtitle"] = subtitle[:250]
+        normalized.append(slide)
+
+    if not title:
+        title = fallback_title
+    return normalized, provider, title[:180]
+
+
 def _safe_title(body: WorkspaceExecuteInput, fallback: str) -> str:
     supplied = str(body.title or "").strip()
     if supplied:
@@ -396,7 +471,8 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         if _stored_file(preview_file):
             records.append(preview_file)
         if records:
-            manifest = register(records, "document", str(body.title or (primary or {}).get("filename") or "RevelaAI document"), result.get("preview"), primary if _stored_file(primary) else records[0])
+            artifact_type = "slide_deck" if body.format == "powerpoint" else "document"
+            manifest = register(records, artifact_type, str(body.title or (primary or {}).get("filename") or "RevelaAI document"), result.get("preview"), primary if _stored_file(primary) else records[0])
             if manifest:
                 result["artifact"] = manifest
                 result["format_downloads"] = manifest.get("format_downloads", {})
@@ -565,23 +641,34 @@ def _document_task(body: WorkspaceExecuteInput, user_id: str, request: Request) 
         }
 
     if body.format == "powerpoint":
-        if body.slides is not None:
-            slides = body.slides
-            provider = {"provider": "user_supplied_structured_content", "model": None}
-        else:
-            generated, provider = _guardian_model_text(
-                body.prompt + "\n\nCreate a presentation-ready slide outline in Markdown. Use "
-                "one or two heading levels and no more than six concise bullets per slide.",
-                source_id="workspace-slides", source_content=body.prompt,
-                source_kind="document", filename="workspace-slides.txt",
+        slides, provider, presentation_title = _presentation_payload(body, title)
+        result = create_powerpoint(user_id, {
+            "title": presentation_title,
+            "slides": slides,
+            "images": body.embedded_images,
+        })
+        primary = _download_url(request, result["primary"])
+        preview_file = _download_url(request, result["preview_file"])
+        if not str(primary.get("filename") or "").lower().endswith(".pptx"):
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "POWERPOINT_FILE_VERIFICATION_FAILED", "message": "The presentation renderer did not return a PPTX file. No completed presentation was reported."},
             )
-            slides = markdown_to_slides(generated, title)
-        result = create_powerpoint(user_id, {"title": title, "slides": slides, "images": body.embedded_images})
-        return {"task": "document", "format": "powerpoint",
-                "artifact": _download_url(request, result["primary"]),
-                "preview_file": _download_url(request, result["preview_file"]),
-                "preview": result.get("preview"), "provider": provider,
-                "verification": {"file_created": True, "source_executed": False}}
+        return {
+            "task": "document",
+            "format": "powerpoint",
+            "artifact": primary,
+            "preview_file": preview_file,
+            "preview": result.get("preview"),
+            "provider": provider,
+            "verification": {
+                "file_created": True,
+                "artifact_format": "pptx",
+                "slide_count": len(slides),
+                "pdf_preview_created": bool(preview_file.get("download_url")),
+                "source_executed": False,
+            },
+        }
 
     if body.format in {"spreadsheet", "csv"}:
         if body.dataset is not None:
