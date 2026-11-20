@@ -277,3 +277,60 @@ def test_pending_idempotency_reservation_prevents_concurrent_duplicate(tmp_path,
 
     with pytest.raises(projects.WorkspaceProjectInProgress):
         projects.create_web_project("user-1", payload, idempotency_key=key)
+
+
+def test_gemini_gateway_forwards_turn_request_id_to_workspace_dispatch(monkeypatch):
+    from ai import gemini_tool_gateway as gateway
+
+    captured = {}
+    def workspace_dispatch(name, arguments, *, user_id, authorization, request_id=""):
+        captured.update({
+            "name": name,
+            "arguments": arguments,
+            "user_id": user_id,
+            "authorization": authorization,
+            "request_id": request_id,
+        })
+        return {"tool": name, "status": "executed", "executed": True}
+
+    monkeypatch.setattr(gateway, "_dispatch_workspace_tool", workspace_dispatch)
+    result = gateway._dispatch_gemini_tool_impl(
+        "revelaai_create_web_project",
+        {"title": "Trace ID test"},
+        user_id="user-1",
+        authorization="Bearer signed-token",
+        request_id="turn-123",
+    )
+
+    assert result["status"] == "executed"
+    assert captured["request_id"] == "turn-123"
+    assert captured["user_id"] == "user-1"
+
+
+def test_gemini_automation_gate_preserves_denial_and_service_outage_codes(monkeypatch):
+    from ai import gemini_tool_gateway as gateway
+
+    denied = JSONResponse(
+        {"code": "premium_entitlement_required", "error_code": "ENTITLEMENT_DENIED", "message": "Plan required."},
+        status_code=402,
+    )
+    monkeypatch.setattr(
+        "services.revenue_entitlements.check_entitlement",
+        lambda *_args, **_kwargs: (None, denied),
+    )
+    denied_result = gateway._automation_entitlement("Bearer signed-token")
+    assert denied_result["status"] == "blocked"
+    assert denied_result["error_code"] == "ENTITLEMENT_DENIED"
+
+    unavailable = JSONResponse(
+        {"code": "revenue_entitlement_unavailable", "error_code": "ENTITLEMENT_VERIFICATION_UNAVAILABLE"},
+        status_code=503,
+    )
+    monkeypatch.setattr(
+        "services.revenue_entitlements.check_entitlement",
+        lambda *_args, **_kwargs: (None, unavailable),
+    )
+    unavailable_result = gateway._automation_entitlement("Bearer signed-token")
+    assert unavailable_result["status"] == "unavailable"
+    assert unavailable_result["error_code"] == "ENTITLEMENT_VERIFICATION_UNAVAILABLE"
+    assert unavailable_result["retryable"] is True
