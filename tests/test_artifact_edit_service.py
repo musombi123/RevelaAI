@@ -310,3 +310,30 @@ def test_code_repair_rejects_source_over_limit_before_calling_provider(tmp_path,
 
     assert error.value.code == "CODE_REPAIR_SOURCE_TOO_LARGE"
     provider.assert_not_called()
+
+
+def test_native_code_editor_saves_supported_non_browser_language_versions(tmp_path, monkeypatch):
+    _store(monkeypatch, tmp_path)
+    artifact, original = _code_artifact(source="package main\\n\\nfunc main() {}\\n")
+    opened = artifact_edit_service.transition_artifact_editor(
+        "code-edit-user", artifact["id"], "user_opened",
+    )
+    assert opened["edit_state"] == "user_editing"
+
+    updated = artifact_edit_service.save_native_artifact_source(
+        "code-edit-user",
+        artifact["id"],
+        {
+            "kind": "code",
+            "payload": {
+                "source": "package main\\n\\nfunc main() { println(\"hello\") }\\n",
+                "extension": ".go",
+                "language": "go",
+            },
+        },
+        expected_version=1,
+    )
+
+    assert updated["version"] == 2
+    assert updated["editable_source"]["payload"]["extension"] == ".go"
+    assert updated["editable_source"]["payload"]["source"] == "package main\\n\\nfunc main() { println(\"hello\") }\\n"
