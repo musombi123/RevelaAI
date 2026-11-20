@@ -288,7 +288,7 @@ def create_artifact_file(
     """Store a new file in the existing signed-file store and register its manifest."""
     stored = _write_artifact(
         owner_id, content, filename, mime_type,
-        preview=preview, retention_seconds=86400,
+        preview=preview, retention_seconds=7 * 86400,
     )
     return register_artifact(
         owner_id, [stored], artifact_type=artifact_type, title=title,
@@ -356,7 +356,12 @@ def register_image_asset(owner_id: str, asset: dict[str, Any], title: str) -> di
 
 
 def get_artifact(owner_id: str, artifact_id: str) -> dict[str, Any]:
-    return _serialize(owner_id, _load_manifest(owner_id, artifact_id))
+    manifest = _load_manifest(owner_id, artifact_id)
+    try:
+        refreshed, _url = refresh_artifact_downloads(owner_id, artifact_id)
+        return refreshed
+    except (FileNotFoundError, ValueError):
+        return _serialize(owner_id, manifest)
 
 
 def list_artifacts(
@@ -401,7 +406,11 @@ def list_artifacts(
                 ]).casefold()
                 if term not in haystack:
                     continue
-            results.append(_serialize(owner_id, manifest))
+            try:
+                artifact, _url = refresh_artifact_downloads(owner_id, str(manifest.get("artifact_id") or ""))
+            except (FileNotFoundError, ValueError):
+                artifact = _serialize(owner_id, manifest)
+            results.append(artifact)
             if len(results) >= max(1, min(int(limit), 100)):
                 break
         except (OSError, ValueError, TypeError):
@@ -497,7 +506,6 @@ def refresh_artifact_downloads(
         _atomic_json(meta_path, metadata)
 
     manifest["download_expires_at"] = expires
-    manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
     _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
     artifact = _serialize(owner_id, manifest)
     return artifact, str(artifact["format_downloads"].get(selected) or "")
