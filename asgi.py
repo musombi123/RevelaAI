@@ -116,23 +116,6 @@ app = FastAPI(
     openapi_url="/openapi.json",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=list(CORS_ORIGINS),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=[
-        "Content-Type",
-        "Authorization",
-        "X-Revela-License",
-        "userId",
-        "X-User-ID",
-        "X-Session-ID",
-        "X-Request-ID",
-    ],
-)
-
-
 @app.middleware("http")
 async def asgi_security_and_throttle(request: Request, call_next):
     """Apply request IDs, size guards, baseline headers and the reversible SCI cooldown."""
@@ -242,6 +225,27 @@ async def asgi_security_and_throttle(request: Request, call_next):
             logger.warning("Could not normalize JSON error response | request_id=%s", request_id)
             response = Response(content=raw_body, status_code=status_code, headers=headers)
     return _secure_response(response, request_id)
+
+
+# Starlette inserts middleware at the front of its stack. Register CORS after
+# the custom request middleware above so it wraps that middleware as well.
+# This ensures browser clients receive CORS headers even when an inner handler
+# fails unexpectedly and ServerErrorMiddleware has to generate a 500 response.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(CORS_ORIGINS),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "X-Revela-License",
+        "userId",
+        "X-User-ID",
+        "X-Session-ID",
+        "X-Request-ID",
+    ],
+)
 
 
 def _secure_response(response, request_id: str):
