@@ -642,6 +642,12 @@ def save_native_artifact_source(
     incoming_kind = str(source.get("kind") or kind)
     if not kind or incoming_kind != kind:
         raise ArtifactEditError("ARTIFACT_SOURCE_MISMATCH", "The editor source type does not match this artifact.", 409)
+    if kind == "image":
+        stored_payload = stored.get("payload") if isinstance(stored.get("payload"), dict) else {}
+        expected_source_id = str(stored_payload.get("base_file_id") or "")
+        incoming_source_id = str(source["payload"].get("base_file_id") or "")
+        if not expected_source_id or incoming_source_id != expected_source_id:
+            raise ArtifactEditError("IMAGE_SOURCE_MISMATCH", "The preserved original image source cannot be changed by the editor.", 409)
     if preview.get("images_embedded") and kind in {"document", "slide_deck"}:
         raise ArtifactEditError(
             "EMBEDDED_ASSET_EDIT_UNSUPPORTED",
