@@ -220,11 +220,11 @@ def test_image_editor_cannot_switch_the_artifact_original_source(tmp_path, monke
 
 def _code_artifact(owner="code-edit-user", source=None):
     original = source if source is not None else (
-        "def total(values):\\n"
-        "    # Preserve the public function contract.\\n"
-        "    return sum(values) + missing_adjustment\\n"
-        "\\n"
-        "print(total([1, 2, 3]))\\n"
+        "def total(values):\n"
+        "    # Preserve the public function contract.\n"
+        "    return sum(values) + missing_adjustment\n"
+        "\n"
+        "print(total([1, 2, 3]))\n"
     )
     stored = productivity_service._write_artifact(
         owner, original.encode("utf-8"), "calculator.py", "text/x-python",
@@ -246,10 +246,10 @@ def test_code_repair_proposal_preserves_full_before_source_and_requires_confirma
     _store(monkeypatch, tmp_path)
     artifact, original = _code_artifact()
     corrected = (
-        "def total(values):\\n"
-        "    return sum(values)\\n"
-        "\\n"
-        "print(total([1, 2, 3]))\\n"
+        "def total(values):\n"
+        "    return sum(values)\n"
+        "\n"
+        "print(total([1, 2, 3]))\n"
     )
     captured = {}
 
@@ -299,7 +299,7 @@ def test_code_repair_proposal_preserves_full_before_source_and_requires_confirma
 
 def test_code_repair_rejects_source_over_limit_before_calling_provider(tmp_path, monkeypatch):
     _store(monkeypatch, tmp_path)
-    artifact, _original = _code_artifact(source="x = 1\\n" + ("# comment\\n" * 2500))
+    artifact, _original = _code_artifact(source="x = 1\n" + ("# comment\n" * 2500))
     provider = __import__("unittest.mock", fromlist=["Mock"]).Mock()
     monkeypatch.setattr(artifact_edit_service, "ask_hf", provider)
 
