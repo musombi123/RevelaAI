@@ -1,0 +1,279 @@
+from __future__ import annotations
+
+import json
+import time
+from unittest.mock import Mock
+
+import requests
+import pytest
+from fastapi.responses import JSONResponse
+
+from services import revenue_entitlements
+
+
+class FakeResponse:
+    def __init__(self, status_code: int, payload: dict, headers: dict | None = None):
+        self.status_code = status_code
+        self._payload = payload
+        self.headers = headers or {}
+
+    def json(self):
+        return self._payload
+
+
+def test_entitlement_retries_transient_gateway_response_and_then_allows(monkeypatch):
+    monkeypatch.setattr(revenue_entitlements, "REVELACODE_BACKEND_URL", "https://backend.example")
+    monkeypatch.setenv("REVELAAI_ENTITLEMENT_MAX_RETRIES", "2")
+    monkeypatch.setattr(revenue_entitlements.time, "sleep", lambda _delay: None)
+    responses = iter([
+        FakeResponse(503, {"success": False}),
+        FakeResponse(200, {"success": True, "allowed": True, "tier": "trial"}),
+    ])
+    calls = []
+
+    def request(*_args, **_kwargs):
+        calls.append(True)
+        return next(responses)
+
+    monkeypatch.setattr(revenue_entitlements.requests, "get", request)
+    value, error = revenue_entitlements.check_entitlement(
+        "Bearer signed-token", hub="smart_ai", feature="advanced_ai"
+    )
+
+    assert error is None
+    assert value["allowed"] is True
+    assert len(calls) == 2
+
+
+def test_entitlement_denial_is_distinct_and_never_retried(monkeypatch):
+    monkeypatch.setattr(revenue_entitlements, "REVELACODE_BACKEND_URL", "https://backend.example")
+    monkeypatch.setenv("REVELAAI_ENTITLEMENT_MAX_RETRIES", "3")
+    calls = []
+    monkeypatch.setattr(
+        revenue_entitlements.requests,
+        "get",
+        lambda *_args, **_kwargs: (calls.append(True) or FakeResponse(
+            200, {"success": True, "allowed": False, "tier": "free", "trial_status": "expired"}
+        )),
+    )
+
+    value, error = revenue_entitlements.check_entitlement(
+        "Bearer signed-token", hub="smart_ai", feature="image_generation"
+    )
+
+    assert value is None
+    assert isinstance(error, JSONResponse)
+    assert error.status_code == 402
+    assert b'"error_code":"ENTITLEMENT_DENIED"' in error.body
+    assert len(calls) == 1
+
+
+def test_entitlement_outage_retries_with_bounded_attempts_and_fails_closed(monkeypatch):
+    monkeypatch.setattr(revenue_entitlements, "REVELACODE_BACKEND_URL", "https://backend.example")
+    monkeypatch.setenv("REVELAAI_ENTITLEMENT_MAX_RETRIES", "2")
+    monkeypatch.setattr(revenue_entitlements.time, "sleep", lambda _delay: None)
+    calls = []
+
+    def unavailable(*_args, **_kwargs):
+        calls.append(True)
+        raise requests.Timeout("simulated timeout")
+
+    monkeypatch.setattr(revenue_entitlements.requests, "get", unavailable)
+    value, error = revenue_entitlements.check_entitlement(
+        "Bearer signed-token", hub="smart_ai", feature="advanced_ai"
+    )
+
+    assert value is None
+    assert isinstance(error, JSONResponse)
+    body = json.loads(error.body)
+    assert error.status_code == 503
+    assert body["error_code"] == "ENTITLEMENT_VERIFICATION_UNAVAILABLE"
+    assert body["stage"] == "entitlement_verification"
+    assert body["attempts"] == 3
+    assert len(calls) == 3
+
+
+def test_workspace_tool_does_not_start_project_when_entitlement_is_unavailable(monkeypatch):
+    from ai import workspace_tool_adapters as adapter
+    from services import workspace_project_service
+
+    unavailable = JSONResponse(
+        {
+            "status": "error",
+            "code": "revenue_entitlement_unavailable",
+            "error_code": "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
+            "stage": "entitlement_verification",
+            "message": "Entitlement verifier unavailable.",
+        },
+        status_code=503,
+    )
+    monkeypatch.setattr(
+        "services.revenue_entitlements.check_entitlement",
+        lambda *_args, **_kwargs: (None, unavailable),
+    )
+    create_project = Mock()
+    monkeypatch.setattr(workspace_project_service, "create_web_project", create_project)
+
+    result = adapter._dispatch_workspace_tool(
+        "revelaai_create_web_project",
+        {"title": "Test site", "files": [{"path": "index.html", "content": "<h1>Test</h1>"}]},
+        user_id="user-1",
+        authorization="Bearer signed-token",
+        request_id="request-123",
+    )
+
+    assert result["status"] == "unavailable"
+    assert result["executed"] is False
+    assert result["stage"] == "entitlement_verification"
+    assert result["error_code"] == "ENTITLEMENT_VERIFICATION_UNAVAILABLE"
+    create_project.assert_not_called()
+
+
+def test_workspace_project_uses_metered_free_tier_after_explicit_advanced_ai_denial(monkeypatch):
+    from ai import workspace_tool_adapters as adapter
+    from services import workspace_project_service
+    from fastapi_routes import productivity
+
+    denied = JSONResponse(
+        {
+            "status": "error",
+            "code": "premium_entitlement_required",
+            "error_code": "ENTITLEMENT_DENIED",
+            "stage": "entitlement_verification",
+            "message": "Advanced workspace plan not active.",
+        },
+        status_code=402,
+    )
+    monkeypatch.setattr(
+        "services.revenue_entitlements.check_entitlement",
+        lambda *_args, **_kwargs: (None, denied),
+    )
+    enforced = []
+    monkeypatch.setattr(
+        productivity, "_enforce_limit",
+        lambda user_id, tool_id, tier, timezone_name: enforced.append((user_id, tool_id, tier, timezone_name)),
+    )
+    monkeypatch.setattr(productivity, "_record", lambda *_args, **_kwargs: None)
+    project = {
+        "project_id": "a" * 32,
+        "preview_url": "/preview",
+        "zip_download_url": "/download",
+        "file_count": 1,
+    }
+    create_project = Mock(return_value=project)
+    monkeypatch.setattr(workspace_project_service, "create_web_project", create_project)
+
+    result = adapter._dispatch_workspace_tool(
+        "revelaai_create_web_project",
+        {"title": "Test site", "files": [{"path": "index.html", "content": "<h1>Test</h1>"}]},
+        user_id="user-1",
+        authorization="Bearer signed-token",
+        request_id="request-123",
+    )
+
+    assert result["status"] == "executed"
+    assert result["stage"] == "website_project_generation"
+    assert result["error_code"] is None
+    assert enforced == [("user-1", "workspace_execute", "free", "UTC")]
+    assert create_project.call_args.kwargs["idempotency_key"] == "request-123"
+
+
+def test_image_workspace_tool_still_requires_its_specific_entitlement(monkeypatch):
+    from ai import workspace_tool_adapters as adapter
+    from fastapi_routes import productivity
+
+    denied = JSONResponse(
+        {"error_code": "ENTITLEMENT_DENIED", "message": "Image access denied."},
+        status_code=402,
+    )
+    def check(_auth, *, hub, feature, **_kwargs):
+        if feature == "advanced_ai":
+            return {"success": True, "allowed": True, "tier": "trial"}, None
+        return None, denied
+
+    monkeypatch.setattr("services.revenue_entitlements.check_entitlement", check)
+    enforce = Mock()
+    monkeypatch.setattr(productivity, "_enforce_limit", enforce)
+    result = adapter._dispatch_workspace_tool(
+        "revelaai_generate_image",
+        {"prompt": "test image"},
+        user_id="user-1",
+        authorization="Bearer signed-token",
+    )
+
+    assert result["status"] == "blocked"
+    assert result["error_code"] == "ENTITLEMENT_DENIED"
+    enforce.assert_not_called()
+
+
+def test_same_idempotency_key_returns_original_project_without_duplicate_files(tmp_path, monkeypatch):
+    from services import workspace_project_service as projects
+
+    monkeypatch.setattr(projects, "storage_root", lambda: tmp_path)
+    monkeypatch.setattr(projects, "_signing_key", lambda: b"test-signing-key-32-bytes-long!!")
+    artifact_calls = []
+
+    def create_artifact_file(owner_id, content, filename, mime_type, **kwargs):
+        artifact_calls.append(filename)
+        return {"download_url": "/api/files/zip-1", "filename": filename, "mime_type": mime_type}
+
+    monkeypatch.setattr(projects, "create_artifact_file", create_artifact_file)
+    payload = {
+        "title": "Idempotent test",
+        "files": [
+            {"path": "index.html", "content": "<h1>First</h1>"},
+            {"path": "styles.css", "content": "h1 { color: navy; }"},
+        ],
+    }
+
+    first = projects.create_web_project("user-1", payload, idempotency_key="request-abc")
+    replay = projects.create_web_project("user-1", payload, idempotency_key="request-abc")
+
+    assert first["project_id"] == replay["project_id"]
+    assert first["preview_url"] == replay["preview_url"]
+    assert len(artifact_calls) == 1
+    root = projects._project_root("user-1", first["project_id"])
+    assert (root / "index.html").read_text(encoding="utf-8") == "<h1>First</h1>"
+    assert (root / "styles.css").is_file()
+
+
+def test_idempotency_key_cannot_be_reused_for_different_payload(tmp_path, monkeypatch):
+    from services import workspace_project_service as projects
+
+    monkeypatch.setattr(projects, "storage_root", lambda: tmp_path)
+    monkeypatch.setattr(projects, "_signing_key", lambda: b"test-signing-key-32-bytes-long!!")
+    monkeypatch.setattr(
+        projects, "create_artifact_file",
+        lambda owner_id, content, filename, mime_type, **kwargs: {"download_url": "/zip", "filename": filename},
+    )
+    projects.create_web_project(
+        "user-1",
+        {"title": "First", "files": [{"path": "index.html", "content": "one"}]},
+        idempotency_key="same-key",
+    )
+    with pytest.raises(ValueError, match="different project payload"):
+        projects.create_web_project(
+            "user-1",
+            {"title": "Second", "files": [{"path": "index.html", "content": "two"}]},
+            idempotency_key="same-key",
+        )
+
+
+def test_pending_idempotency_reservation_prevents_concurrent_duplicate(tmp_path, monkeypatch):
+    from services import workspace_project_service as projects
+
+    monkeypatch.setattr(projects, "storage_root", lambda: tmp_path)
+    payload = {"title": "Pending", "files": [{"path": "index.html", "content": "pending"}]}
+    key = "pending-request"
+    record_path = projects._idempotency_record_path("user-1", key)
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    record_path.write_text(json.dumps({
+        "status": "pending",
+        "payload_sha256": __import__("hashlib").sha256(
+            json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest(),
+        "created_at": int(time.time()),
+    }), encoding="utf-8")
+
+    with pytest.raises(projects.WorkspaceProjectInProgress):
+        projects.create_web_project("user-1", payload, idempotency_key=key)
