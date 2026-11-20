@@ -312,6 +312,11 @@ def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, 
         import json
         encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
         if len(encoded.encode("utf-8")) > _MAX_TEXT_CHARS:
-            raise ValueError("The editable source is too large for the native editor. The original upload can still be stored as a read-only file.")
-        preview["editable_source"] = {"kind": kind, "payload": payload}
+            payload = None
+            compatibility = preview.get("compatibility") if isinstance(preview.get("compatibility"), dict) else {}
+            warnings = list(compatibility.get("warnings") or [])
+            warnings.append("This file exceeds the native editor's 400 KB structured-source limit. The original upload is preserved and can still be previewed or downloaded.")
+            preview["compatibility"] = {"level": "read_only", "warnings": warnings}
+        if payload is not None:
+            preview["editable_source"] = {"kind": kind, "payload": payload}
     return kind, preview
