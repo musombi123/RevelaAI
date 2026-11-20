@@ -69,13 +69,27 @@ WORKSPACE_TOOL_DECLARATIONS: list[dict[str, Any]] = [
     },
     {
         "name": "revelaai_generate_image",
-        "description": "Generate an actual image asset through RevelaAI's configured image-generation pipeline, then register its downloadable formats in the user's private filesystem-backed Files workspace. Use for explicit create, draw, generate, or design image requests. Returns real image URLs and format downloads, not a textual image description.",
+        "description": "Generate an actual image asset through the Pollinations-backed Black Forest Labs Flux image pipeline (Flux by default), then register its downloadable formats in the user's private filesystem-backed Files workspace. Use for explicit create, draw, generate, or design image requests. Returns real image URLs and format downloads, not a textual image description.",
         "parameters": {
             "type": "object",
             "properties": {
                 "prompt": {"type": "string", "description": "Visual brief describing subject, composition, style, aspect ratio and any exact text."},
                 "title": {"type": "string"},
                 "output_format": {"type": "string", "enum": ["png", "jpg", "pdf", "svg"]},
+                "model": {
+                    "type": "string",
+                    "enum": [
+                        "flux",
+                        "black-forest-labs/flux.1-schnell",
+                        "black-forest-labs/flux.1.1-pro",
+                        "black-forest-labs/flux.2-pro",
+                        "black-forest-labs/flux.2-flex",
+                        "black-forest-labs/flux.2-max",
+                        "black-forest-labs/flux.1-kontext-pro",
+                    ],
+                    "description": "Flux image model. Defaults to flux. Use Kontext Pro when the user requests a visual edit or reference-guided transformation.",
+                },
+                "use_ai_background": {"type": "boolean", "description": "Generate a Flux background behind designed text layouts. Defaults to true."},
                 "aspect_ratio": {"type": "string", "enum": ["1:1", "4:5", "9:16", "16:9", "a4"]},
                 "width": {"type": "integer"},
                 "height": {"type": "integer"},
@@ -320,9 +334,23 @@ def _dispatch_workspace_tool(name: str, args: dict[str, Any], user_id: str | Non
             prompt = str(args.get("prompt") or "").strip()
             if not prompt or len(prompt) > 4000:
                 raise ValueError("Image prompt must be between 1 and 4,000 characters.")
+            allowed_flux_models = {
+                "flux",
+                "black-forest-labs/flux.1-schnell",
+                "black-forest-labs/flux.1.1-pro",
+                "black-forest-labs/flux.2-pro",
+                "black-forest-labs/flux.2-flex",
+                "black-forest-labs/flux.2-max",
+                "black-forest-labs/flux.1-kontext-pro",
+            }
+            requested_model = str(args.get("model") or "flux").strip().lower()
+            if requested_model not in allowed_flux_models:
+                raise ValueError("Choose a registered Flux image model.")
             options = {
                 "output_format": str(args.get("output_format") or "png").lower(),
                 "aspect_ratio": str(args.get("aspect_ratio") or "1:1"),
+                "model": requested_model,
+                "use_ai_background": args.get("use_ai_background") is not False,
             }
             for key in ("width", "height"):
                 if args.get(key) is not None:
@@ -340,7 +368,7 @@ def _dispatch_workspace_tool(name: str, args: dict[str, Any], user_id: str | Non
             result = {
                 "artifact": _artifact_summary(manifest),
                 "image_url": manifest.get("preview_url") or asset.get("image_url"),
-                "image_plan": asset.get("image_plan"),
+                "image_plan": {**(asset.get("image_plan") or {}), "model": requested_model},
             }
         elif name == "revelaai_create_web_project":
             from services.workspace_project_service import create_web_project
