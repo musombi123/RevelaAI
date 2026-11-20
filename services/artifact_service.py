@@ -621,7 +621,7 @@ def register_artifact_version(
         "download_expires_at": int(time.time()) + 86400,
     })
     _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
-    if not allow_user_editing:
+    if not allow_user_editing and manifest.get("source") != "uploaded":
         try:
             from services.canva_service import auto_import_artifact
             auto_import_artifact(owner_id, artifact_id)
@@ -748,7 +748,7 @@ def move_artifact_history(
         "download_expires_at": renewed_expiry,
     })
     _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
-    if not allow_user_editing:
+    if not allow_user_editing and manifest.get("source") != "uploaded":
         try:
             from services.canva_service import auto_import_artifact
             auto_import_artifact(owner_id, artifact_id)
