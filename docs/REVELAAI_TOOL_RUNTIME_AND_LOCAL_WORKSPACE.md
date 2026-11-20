@@ -75,6 +75,7 @@ Workspace and premium tool execution use the authoritative RevelaCode endpoint:
 
 The service forwards the caller's existing Bearer token. It does not create entitlements or infer a paid grant locally. Temporary network errors/timeouts and upstream 408, 425, 429 or 5xx responses receive a bounded retry (default two retries, with exponential backoff). Tune only when operational evidence supports it:
 
+    REVELAAI_ENTITLEMENT_TIMEOUT_SECONDS=4.0
     REVELAAI_ENTITLEMENT_MAX_RETRIES=2
     REVELAAI_ENTITLEMENT_RETRY_BACKOFF_SECONDS=0.25
 
