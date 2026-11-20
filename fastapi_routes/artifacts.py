@@ -410,19 +410,20 @@ def get_artifacts(
     type: str = "",
     folder: str | None = None,
     include_trash: bool = False,
+    trash_only: bool = False,
 ):
     _object_id, user_id = _identity(request)
     _rate_limit("list:" + hashlib.sha256(user_id.encode()).hexdigest(), 120)
     safety = _safety("artifact_delivery", {
         "operation": "list", "limit": limit, "query": str(q or "")[:120],
         "type": str(type or "")[:32], "folder": str(folder or "")[:100],
-        "include_trash": bool(include_trash),
+        "include_trash": bool(include_trash), "trash_only": bool(trash_only),
     })
     return {
         "status": "success",
         "artifacts": list_artifacts(
             user_id, limit, query=q, artifact_type=type,
-            folder=folder, include_trash=include_trash,
+            folder=folder, include_trash=include_trash, trashed_only=trash_only,
         ),
         "safety": safety,
     }
