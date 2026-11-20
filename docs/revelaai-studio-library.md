@@ -27,7 +27,7 @@ Office packages are checked for entry count, expansion size, compression ratio a
 - Version conflicts return HTTP 409 instead of overwriting a newer version.
 - Studio saves and version restores retain the Studio edit session until the user returns to chat.
 - User-uploaded artifacts do not automatically start Canva import jobs.
-- Exports are generated only from an explicit POST /api/artifacts/{id}/exports request.
+- Exports are generated only from an explicit POST /api/artifacts/{id}/exports request. Document exports include DOCX, PDF, TXT and Markdown; image exports include PNG, JPG and PDF.
 - An export is attached to the version from which it was generated and does not replace the editable source.
 
 ## API additions
