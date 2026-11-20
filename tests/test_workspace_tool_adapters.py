@@ -23,6 +23,9 @@ def test_explicit_artifact_intents_force_the_matching_tool_only():
     assert required_tool_names("Package these project files into a ZIP archive") == ["revelaai_create_zip"]
     assert required_tool_names("What is a PowerPoint presentation?") == []
 
+    image_tool = next(item for item in WORKSPACE_TOOL_DECLARATIONS if item["name"] == "revelaai_generate_image")
+    assert "flux" in image_tool["parameters"]["properties"]["model"]["enum"]
+
 
 def test_tool_declarations_are_native_schemas_not_system_prompt_text():
     export = next(item for item in WORKSPACE_TOOL_DECLARATIONS if item["name"] == "revelaai_export_artifact")
