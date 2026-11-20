@@ -27,6 +27,7 @@ def _bounded_text(value: Any, limit: int = _MAX_TEXT_CHARS) -> str:
 
 
 def _sections_from_text(text: str, markdown: bool = False) -> list[dict[str, Any]]:
+    """Split text into renderer-sized sections so no paragraphs are dropped on save."""
     sections: list[dict[str, Any]] = []
     current: dict[str, Any] = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
     for raw in text.splitlines():
@@ -42,8 +43,14 @@ def _sections_from_text(text: str, markdown: bool = False) -> list[dict[str, Any
                 "tables": [],
             }
         elif line.strip():
+            if len(current["paragraphs"]) >= 40:
+                sections.append(current)
+                current = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
             current["paragraphs"].append(line[:12_000])
         elif current["paragraphs"] and current["paragraphs"][-1] != "":
+            if len(current["paragraphs"]) >= 40:
+                sections.append(current)
+                current = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
             current["paragraphs"].append("")
         if len(sections) >= 80:
             break
@@ -72,6 +79,9 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
                 level = 1
             current = {"heading": value[:180], "level": level, "paragraphs": [], "tables": []}
         else:
+            if len(current["paragraphs"]) >= 40:
+                sections.append(current)
+                current = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
             current["paragraphs"].append(value)
     if current["heading"] or current["paragraphs"]:
         sections.append(current)
@@ -86,6 +96,8 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
         if rows:
             if not sections:
                 sections = [{"heading": "", "level": 1, "paragraphs": [], "tables": []}]
+            if len(sections[-1].get("tables") or []) >= 4:
+                sections.append({"heading": "", "level": 1, "paragraphs": [], "tables": []})
             sections[-1]["tables"].append({
                 "headers": rows[0],
                 "rows": rows[1:],
@@ -157,6 +169,7 @@ def _import_pptx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
     presentation = Presentation(io.BytesIO(content))
     slides = []
     has_media = False
+    truncated_bullets = False
     for slide in list(presentation.slides)[:_MAX_SLIDES]:
         title = ""
         subtitle = ""
@@ -181,12 +194,16 @@ def _import_pptx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
             if not title:
                 title = text
             else:
-                bullets.extend([line.strip() for line in text.splitlines() if line.strip()])
-        slides.append({"title": title[:180], "subtitle": subtitle[:250], "bullets": bullets[:24], "notes": ""})
+                bullets.extend([line.strip()[:500] for line in text.splitlines() if line.strip()])
+        if len(bullets) > 12:
+            truncated_bullets = True
+        slides.append({"title": title[:180], "subtitle": subtitle[:250], "bullets": bullets[:12], "notes": ""})
     if not slides:
         slides = [{"title": "Imported presentation", "subtitle": "", "bullets": [], "notes": ""}]
     warnings = ["Embedded images and advanced slide layouts are retained in the original but are not round-tripped by the native editor."] if has_media else []
     warnings.append("Animations, transitions, charts, SmartArt, master layouts and speaker notes may not be represented in the native slide model.")
+    if truncated_bullets:
+        warnings.append("Only the first 12 bullet lines per slide are available in the native editor. The original presentation is preserved in the Library.")
     payload = {"title": "Imported presentation", "slides": slides}
     preview = {"type": "slides", "slides": slides, "images_embedded": 1 if has_media else 0, "compatibility": {"level": "partial", "warnings": warnings}}
     return payload, preview
