@@ -33,7 +33,7 @@ from services.artifact_service import register_artifact, register_image_asset
 from services.design_formats import list_design_presets
 from services.workspace_engine import (
     analyze_dataset, edit_image, extract_code_block, markdown_to_sections,
-    markdown_to_slides, parse_dataset, render_analysis_chart,
+    parse_dataset, render_analysis_chart,
 )
 from fastapi_routes.productivity import (
     _enforce_limit, _identity, _plan_tier, _record, _request_timezone,
@@ -187,7 +187,26 @@ def _guardian_model_text(
     return generated, provider
 
 
+_PRESENTATION_REQUEST_RE = re.compile(
+    r"\\b(?:power\\s*point|pptx|presentation(?:s)?|slide\\s*deck|slides?)\\b",
+    re.IGNORECASE,
+)
+_PRESENTATION_CREATION_RE = re.compile(
+    r"\\b(?:create|make|build|generate|prepare|draft|produce|design|export|turn|convert)\\b",
+    re.IGNORECASE,
+)
+
+
+def _infer_presentation_format(body: WorkspaceExecuteInput) -> None:
+    """Infer PPTX only when the caller did not explicitly choose another format."""
+    if "format" in body.model_fields_set or body.format != "word":
+        return
+    if _PRESENTATION_REQUEST_RE.search(body.prompt) and _PRESENTATION_CREATION_RE.search(body.prompt):
+        body.format = "powerpoint"
+
+
 def _task_for(body: WorkspaceExecuteInput) -> str:
+    _infer_presentation_format(body)
     if body.task != "auto":
         return body.task
     text = body.prompt.lower()
@@ -970,6 +989,7 @@ def execute_workspace(body: WorkspaceExecuteInput, request: Request):
     entitlement = _entitlement(request)
     tier = _plan_tier(entitlement)
     _enforce_limit(user_id, "workspace_execute", tier, _request_timezone(request))
+    _infer_presentation_format(body)
     task = _task_for(body)
     safety_payload = {
         "task": task, "prompt": body.prompt[:12000], "format": body.format,
