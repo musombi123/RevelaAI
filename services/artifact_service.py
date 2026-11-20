@@ -132,6 +132,35 @@ def _serialize(owner_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
     preview_url = links.get(preview_format)
     if preview_url:
         preview_url += "&inline=true"
+
+    # Keep the first immutable source separately addressable after edits/exports.
+    original_links: dict[str, str] = {}
+    original_details: dict[str, dict[str, Any]] = {}
+    history = list(manifest.get("history") or [])
+    original_snapshot = history[0] if history and isinstance(history[0], dict) else {}
+    for format_name, file_id in (original_snapshot.get("format_files") or {}).items():
+        try:
+            _path, metadata = _file_metadata(owner_id, str(file_id))
+        except (FileNotFoundError, ValueError, json.JSONDecodeError):
+            continue
+        normalized = str(format_name).upper()[:12]
+        original_links[normalized] = _signed_url(str(file_id), metadata)
+        original_details[normalized] = {
+            "filename": str(metadata.get("filename") or ""),
+            "mime_type": str(metadata.get("mime_type") or ""),
+            "size_bytes": int(metadata.get("size_bytes") or 0),
+        }
+    original_preferred = str(original_snapshot.get("primary_format") or "").upper()
+    if original_preferred not in original_links and original_links:
+        original_preferred = next(iter(original_links))
+    original_preview_format = next(
+        (name for name in ("PNG", "JPG", "SVG", "PDF") if name in original_links),
+        original_preferred,
+    )
+    original_preview_url = original_links.get(original_preview_format)
+    if original_preview_url:
+        original_preview_url += "&inline=true"
+
     return {
         "id": str(manifest["artifact_id"]),
         "type": str(manifest.get("type") or "other"),
@@ -139,6 +168,11 @@ def _serialize(owner_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
         "formats": formats,
         "download_url": links.get(preferred),
         "preview_url": preview_url,
+        "original_download_url": original_links.get(original_preferred),
+        "original_preview_url": original_preview_url,
+        "original_filename": original_details.get(original_preferred, {}).get("filename"),
+        "original_mime_type": original_details.get(original_preferred, {}).get("mime_type"),
+        "original_size_bytes": original_details.get(original_preferred, {}).get("size_bytes", 0),
         "format_downloads": links,
         "files": file_details,
         "filename": file_details.get(preferred, {}).get("filename"),
@@ -503,10 +537,17 @@ def refresh_artifact_downloads(
         raise ValueError("That export format is not available for this artifact.")
 
     expires = int(time.time()) + 86400
-    for file_id in format_files.values():
-        meta_path, metadata = _file_metadata(owner_id, str(file_id))
-        if not ( _folder(owner_id) / str(file_id) ).is_file():
-            raise FileNotFoundError("Artifact file not found.")
+    required_ids = {str(value) for value in format_files.values()}
+    for snapshot in (manifest.get("history") or []):
+        if isinstance(snapshot, dict):
+            required_ids.update(str(value) for value in (snapshot.get("format_files") or {}).values())
+    for file_id in required_ids:
+        try:
+            meta_path, metadata = _file_metadata(owner_id, file_id)
+        except FileNotFoundError:
+            if file_id in {str(value) for value in format_files.values()}:
+                raise
+            continue
         metadata["expires_at"] = expires
         _atomic_json(meta_path, metadata)
 
