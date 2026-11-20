@@ -226,7 +226,14 @@ def _validated_upload(upload: UploadFile, content: bytes) -> tuple[str, str]:
         raise HTTPException(status_code=415, detail="Supported uploads: PDF, PNG, JPG, GIF, safe SVG, DOCX, PPTX, XLSX, CSV, TXT and Markdown.")
     declared = str(upload.content_type or "").split(";", 1)[0].strip().lower()
     expected = _ALLOWED[extension]
-    if declared and declared not in {expected, "application/octet-stream", "text/plain"}:
+    accepted_mime_types = {expected, "application/octet-stream", "text/plain"}
+    if extension in {".js", ".jsx"}:
+        accepted_mime_types.update({"application/javascript", "text/javascript"})
+    if extension in {".ts", ".tsx"}:
+        accepted_mime_types.update({"application/typescript", "text/typescript"})
+    if extension == ".json":
+        accepted_mime_types.add("text/json")
+    if declared and declared not in accepted_mime_types:
         raise HTTPException(status_code=415, detail="The file extension and declared media type do not match.")
     if not content:
         raise HTTPException(status_code=422, detail="The uploaded file is empty.")
@@ -250,7 +257,21 @@ def _validated_upload(upload: UploadFile, content: bytes) -> tuple[str, str]:
     if extension in _OFFICE_MARKERS:
         try:
             with ZipFile(io.BytesIO(content)) as archive:
-                names = set(archive.namelist())
+                members = archive.infolist()
+                if len(members) > 4000:
+                    raise HTTPException(status_code=422, detail="The Office document contains too many package entries.")
+                expanded_bytes = sum(max(0, int(item.file_size)) for item in members)
+                if expanded_bytes > 50 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="The expanded Office document exceeds the 50 MB import limit.")
+                for item in members:
+                    if item.file_size > 0 and item.compress_size == 0:
+                        raise HTTPException(status_code=422, detail="The Office document package contains an invalid compressed entry.")
+                    if item.compress_size > 0 and item.file_size / item.compress_size > 200:
+                        raise HTTPException(status_code=422, detail="The Office document compression ratio is too high for safe import.")
+                    normalized_name = item.filename.replace("\\\\", "/")
+                    if normalized_name.startswith("/") or any(part == ".." for part in normalized_name.split("/")):
+                        raise HTTPException(status_code=422, detail="The Office document package contains an unsafe path.")
+                names = {item.filename for item in members}
                 if "[Content_Types].xml" not in names or _OFFICE_MARKERS[extension] not in names:
                     raise HTTPException(status_code=422, detail="The Office document package is invalid.")
         except BadZipFile as exc:
