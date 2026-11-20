@@ -20,6 +20,13 @@ services:
       # Keep this server-side; bearer JWTs are never sent to the Go core.
       - key: REVELACODE_BACKEND_URL
         value: "https://revelacode-backend.onrender.com"
+      # Entitlement calls are bounded and retried only for transient gateway failures.
+      - key: REVELAAI_ENTITLEMENT_TIMEOUT_SECONDS
+        value: "4"
+      - key: REVELAAI_ENTITLEMENT_MAX_RETRIES
+        value: "2"
+      - key: REVELAAI_ENTITLEMENT_RETRY_BACKOFF_SECONDS
+        value: "0.25"
       # Persistent platform data (licenses, factories, billing and usage) needs PostgreSQL.
       # If unset, the code falls back to local SQLite, which is not durable across ephemeral redeploys.
       - key: REVELA_DATABASE_URL
