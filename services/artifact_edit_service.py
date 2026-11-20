@@ -602,6 +602,9 @@ def save_native_artifact_source(
         raise
     except (ValueError, PermissionError, RuntimeError) as exc:
         raise ArtifactEditError("ARTIFACT_SAVE_FAILED", str(exc)[:400], 422) from exc
+    except Exception as exc:
+        LOG.exception("Native artifact save failed | artifact_id=%s", artifact_id)
+        raise ArtifactEditError("ARTIFACT_SAVE_FAILED", "The file could not be saved safely. The last confirmed version remains available.", 422) from exc
 
 
 def export_artifact_format(
@@ -695,3 +698,6 @@ def export_artifact_format(
         raise
     except (ValueError, PermissionError, RuntimeError) as exc:
         raise ArtifactEditError("ARTIFACT_EXPORT_FAILED", str(exc)[:400], 422) from exc
+    except Exception as exc:
+        LOG.exception("Native artifact export failed | artifact_id=%s format=%s", artifact_id, requested)
+        raise ArtifactEditError("ARTIFACT_EXPORT_FAILED", "The requested export could not be created. Your saved artifact remains unchanged.", 422) from exc
