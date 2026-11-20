@@ -11,6 +11,7 @@ import io
 import re
 from pathlib import Path
 from typing import Any
+from zipfile import ZipFile
 
 
 _MAX_TEXT_CHARS = 400_000
@@ -150,17 +151,39 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
 def _import_xlsx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
     from openpyxl import load_workbook
 
+    with ZipFile(io.BytesIO(content)) as archive:
+        names = set(archive.namelist())
+    unsupported_parts = any(
+        name.startswith((
+            "xl/charts/", "xl/drawings/", "xl/pivot", "xl/slicers/",
+            "xl/externalLinks/", "xl/activeX/", "xl/ctrlProps/",
+        ))
+        for name in names
+    )
     workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
     sheets = []
     warnings = []
     total_cells = 0
     native_editable = True
+    if len(workbook.worksheets) > _MAX_SHEETS:
+        native_editable = False
+        warnings.append(f"Workbooks with more than {_MAX_SHEETS} worksheets are preserved in read-only mode.")
+    if unsupported_parts:
+        native_editable = False
+        warnings.append("This workbook contains charts, drawings, external links or interactive objects that the native grid cannot round-trip. The original is preserved in read-only mode.")
     try:
         for worksheet in list(workbook.worksheets)[:_MAX_SHEETS]:
             if not native_editable:
-                break
+                # Still collect a small preview, but never present truncated source as editable.
+                row_limit, column_limit = 31, 20
+            else:
+                row_limit, column_limit = _MAX_ROWS + 1, _MAX_COLUMNS
+            if (worksheet.max_row or 0) > _MAX_ROWS + 1 or (worksheet.max_column or 0) > _MAX_COLUMNS:
+                native_editable = False
+                warnings.append("A worksheet exceeds the 5,000-row or 80-column native grid limit. The original is preserved in read-only mode.")
+                row_limit, column_limit = 31, 20
             rows: list[list[Any]] = []
-            for row in worksheet.iter_rows(max_row=_MAX_ROWS + 1, max_col=_MAX_COLUMNS, values_only=True):
+            for row in worksheet.iter_rows(max_row=row_limit, max_col=column_limit, values_only=True):
                 values = [None if value is None else value for value in row]
                 while values and values[-1] is None:
                     values.pop()
@@ -172,7 +195,7 @@ def _import_xlsx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
                     native_editable = False
                     warnings.append("This workbook exceeds the 80,000-cell native editor limit. The original file is preserved in read-only mode.")
                     break
-                if any(
+                if native_editable and any(
                     isinstance(value, str)
                     and value.startswith("=")
                     and (
@@ -193,8 +216,6 @@ def _import_xlsx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
             sheets.append({"name": worksheet.title[:31], "headers": headers, "rows": body_rows})
             if not native_editable:
                 break
-        if len(workbook.worksheets) > _MAX_SHEETS:
-            warnings.append(f"Only the first {_MAX_SHEETS} worksheets are available in the editor.")
     finally:
         workbook.close()
     payload = {"title": "Imported workbook", "sheets": sheets or [{"name": "Sheet1", "headers": [], "rows": []}]}
