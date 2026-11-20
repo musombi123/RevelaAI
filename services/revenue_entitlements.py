@@ -51,11 +51,12 @@ def _verification_error(
         "code": legacy_code or code.lower(),
         "error_code": code,
         "stage": "entitlement_verification",
+        "retryable": code == "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
         "message": message,
     }
     if attempts is not None:
         body["attempts"] = attempts
-    if request_id:
+    if request_id and str(request_id) != "none":
         body["request_id"] = str(request_id)[:160]
     return JSONResponse(body, status_code=status_code)
 
@@ -65,7 +66,7 @@ def check_entitlement(
     *,
     hub: str,
     feature: str,
-    timeout_seconds: float = _TIMEOUT_SECONDS,
+    timeout_seconds: float | None = None,
     request_id: str | None = None,
 ) -> tuple[dict | None, JSONResponse | None]:
     """Return a verified central entitlement or a safe, structured HTTP error."""
@@ -101,7 +102,12 @@ def check_entitlement(
             request_id=trace_id,
         )
 
-    timeout = max(0.25, min(15.0, float(timeout_seconds)))
+    configured_timeout = (
+        timeout_seconds
+        if timeout_seconds is not None
+        else _bounded_float_env("REVELAAI_ENTITLEMENT_TIMEOUT_SECONDS", _TIMEOUT_SECONDS, 0.5, 15.0)
+    )
+    timeout = max(0.25, min(15.0, float(configured_timeout)))
     max_retries = _bounded_int_env("REVELAAI_ENTITLEMENT_MAX_RETRIES", 2, 0, 3)
     backoff = _bounded_float_env("REVELAAI_ENTITLEMENT_RETRY_BACKOFF_SECONDS", 0.25, 0.05, 1.5)
     max_attempts = max_retries + 1
@@ -225,7 +231,8 @@ def check_entitlement(
                 "code": "premium_entitlement_required",
                 "error_code": "ENTITLEMENT_DENIED",
                 "stage": "entitlement_verification",
-                "request_id": trace_id,
+                "request_id": trace_id if trace_id != "none" else None,
+                "retryable": False,
                 "message": f"Start your one-time 30-day {hub_label} trial or subscribe to enable {feature_label}.",
                 "entitlement": {
                     "hub": hub,
