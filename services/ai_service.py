@@ -1771,9 +1771,9 @@ def process_message(
     # Tool knowledge is carried by native function schemas, not duplicated
     # inside the permanent prompt. Keep runtime guidance intentionally brief.
     model_system_prompt += (
-        "\\n\\nTOOL EXECUTION: Use a declared native function for requested file, image, "
+        "\n\nTOOL EXECUTION: Use a declared native function for requested file, image, "
         "research or workspace operations. Never claim an operation completed unless its "
-        "current-turn tool result confirms it.\\n"
+        "current-turn tool result confirms it.\n"
     )
 
     # Active signed Genesis tools are discoverable during relevant requests.
@@ -1947,9 +1947,39 @@ def process_message(
 
     gemini_text_fallback: dict[str, Any] | None = None
     if not result.get("success", False):
-        # A failed native tool-enabled turn must never be simulated by another
-        # provider. We may, however, ask the configured provider chain for a
-        # clearly labelled text-only explanation with every tool declaration removed.
+        # Explicit create/export requests are execution requests, not a request
+        # for an explanation. Do not let any text-only provider turn a failed
+        # native function call into a misleading "I can create this" answer.
+        if required_function_names:
+            return {
+                "response": (
+                    "I could not execute the requested native workspace tool on this turn. "
+                    "No file, image, website preview or ZIP was created. Please retry after "
+                    "the Gemini tool runtime is available."
+                ),
+                "confidence": "low",
+                "intent": intent,
+                "domain": orchestrator_data.get("domain", "general"),
+                "session_id": session_id,
+                "user_id": user_id,
+                "capability": "workspace_tool",
+                "provider": "gemini",
+                "model": result.get("model") or None,
+                "orchestrator": orchestrator_data,
+                "error": str(result.get("error") or "Required native tool call failed."),
+                "error_code": str(result.get("error_code") or "gemini_required_tool_failed"),
+                "tool_execution": {
+                    "source": "gemini_native_function_call",
+                    "status": "not_executed",
+                    "executed": False,
+                    "required_tools": required_function_names,
+                },
+                "fallback_used": False,
+                "text_only_fallback": False,
+            }
+        # Other tool-enabled conversational turns may receive a clearly labelled
+        # text-only explanation, but the fallback has no native tools and cannot
+        # claim that a side effect occurred.
         fallback_result: dict[str, Any] = {}
         if model_function_declarations:
             fallback_policy = model_system_prompt + (
@@ -2262,7 +2292,7 @@ def process_message(
 
         "orchestrator": orchestrator_data,
 
-        "tool_execution": genesis_tool_execution or tool_execution or gemini_tool_execution or gemini_text_fallback,
+        "tool_execution": genesis_tool_execution or gemini_tool_execution or tool_execution or gemini_text_fallback,
         "fallback_used": bool(result.get("fallback_used") or result.get("text_only_fallback")),
         "text_only_fallback": bool(result.get("text_only_fallback")),
         "context_processing": result.get("context_processing"),
