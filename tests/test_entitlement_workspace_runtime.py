@@ -230,10 +230,20 @@ def test_same_idempotency_key_returns_original_project_without_duplicate_files(t
     }
 
     first = projects.create_web_project("user-1", payload, idempotency_key="request-abc")
+    record_path = projects._idempotency_record_path("user-1", "request-abc")
+    receipt = json.loads(record_path.read_text(encoding="utf-8"))
+    receipt["status"] = "pending"
+    projects._write_text_atomic(
+        record_path,
+        json.dumps(receipt, ensure_ascii=False, separators=(",", ":")),
+    )
+    # Simulate a process interruption after the verified project result was
+    # persisted but before the receipt's final completed status was committed.
     replay = projects.create_web_project("user-1", payload, idempotency_key="request-abc")
 
     assert first["project_id"] == replay["project_id"]
     assert first["preview_url"] == replay["preview_url"]
+    assert json.loads(record_path.read_text(encoding="utf-8"))["status"] == "completed"
     assert len(artifact_calls) == 1
     root = projects._project_root("user-1", first["project_id"])
     assert (root / "index.html").read_text(encoding="utf-8") == "<h1>First</h1>"
