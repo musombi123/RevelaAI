@@ -203,7 +203,7 @@ def test_word_and_pdf_deliverables_are_not_inferred_as_powerpoint():
     assert workspace._task_for(word) == "document"
     assert word.format == "word"
     assert workspace._task_for(pdf) == "document"
-    assert pdf.format == "word"
+    assert pdf.format == "pdf"
 
 
 
