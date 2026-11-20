@@ -103,6 +103,25 @@ def _load_manifest(owner_id: str, artifact_id: str) -> dict[str, Any]:
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict) or manifest.get("owner_hash") != _owner_hash(owner_id):
         raise FileNotFoundError("Artifact not found.")
+
+    # Recover abandoned Studio locks after browser/app shutdown. Native saves
+    # renew the lease, and explicit return-to-chat clears it immediately.
+    if manifest.get("edit_state") == "user_editing":
+        now = int(time.time())
+        try:
+            expires_at = int(manifest.get("edit_expires_at") or 0)
+        except (TypeError, ValueError):
+            expires_at = 0
+        if not expires_at:
+            manifest["edit_expires_at"] = now + 4 * 60 * 60
+            _atomic_json(path, manifest)
+        elif now >= expires_at:
+            manifest["edit_state"] = "idle"
+            manifest["edit_expires_at"] = None
+            manifest["pending_edit"] = None
+            manifest["review_due"] = True
+            manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
+            _atomic_json(path, manifest)
     return manifest
 
 
@@ -289,6 +308,7 @@ def register_artifact(
         "history": [initial_snapshot],
         "history_index": 0,
         "edit_state": "idle",
+        "edit_expires_at": None,
         "edit_mode": "do_it_for_me",
         "review_due": False,
         "pending_edit": None,
@@ -686,6 +706,7 @@ def register_artifact_version(
         "version": version,
         "next_version": version + 1,
         "edit_state": "user_editing" if allow_user_editing else "idle",
+        "edit_expires_at": int(time.time()) + 4 * 60 * 60 if allow_user_editing else None,
         "pending_edit": None,
         "review_due": False,
         "canva_design_id": None,
@@ -728,6 +749,7 @@ def set_artifact_edit_state(
         # A user can always take over; the pending AI proposal is cancelled without changing the file.
         manifest["pending_edit"] = None
     manifest["edit_state"] = state
+    manifest["edit_expires_at"] = int(time.time()) + 4 * 60 * 60 if state == "user_editing" else None
     if mode is not None:
         manifest["edit_mode"] = mode
     if review_due is not None:
@@ -752,6 +774,7 @@ def store_artifact_edit_proposal(
     if int(proposal.get("base_version") or -1) != int(manifest.get("version") or 1):
         raise RuntimeError("The artifact changed while the AI proposal was being prepared. Refresh and try again.")
     manifest["edit_state"] = "ai_editing"
+    manifest["edit_expires_at"] = None
     manifest["edit_mode"] = mode
     manifest["review_due"] = False
     manifest["pending_edit"] = {
@@ -772,6 +795,7 @@ def store_artifact_edit_proposal(
 def clear_artifact_edit_proposal(owner_id: str, artifact_id: str) -> dict[str, Any]:
     manifest = _load_manifest(owner_id, artifact_id)
     manifest["pending_edit"] = None
+    manifest["edit_expires_at"] = None
     if manifest.get("edit_state") == "ai_editing":
         manifest["edit_state"] = "idle"
     manifest["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -813,6 +837,7 @@ def move_artifact_history(
         "primary_format": str(snapshot.get("primary_format") or ""),
         "preview": snapshot.get("preview"),
         "edit_state": "user_editing" if allow_user_editing else "idle",
+        "edit_expires_at": int(time.time()) + 4 * 60 * 60 if allow_user_editing else None,
         "pending_edit": None,
         "review_due": False,
         "canva_design_id": None,
