@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import io
 import logging
 import os
 import re
@@ -742,11 +743,15 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
                             "warnings": ["This generated image is the preserved source for subsequent non-destructive adjustments."],
                         },
                     })
+                extras = result.get("additional_files")
+                records = [primary]
+                if isinstance(extras, list):
+                    records.extend(item for item in extras if _stored_file(item))
             else:
                 kind = "code"
                 filename = str(primary.get("filename") or "revelaai-source.txt")
                 extension = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ".txt"
-                if extension not in {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql", ".txt"}:
+                if extension not in {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql", ".txt", ".sh", ".go", ".rs", ".java", ".c", ".cpp", ".cs", ".php", ".rb", ".swift", ".kt", ".xml", ".yaml", ".yml", ".toml", ".ini"}:
                     extension = ".txt"
                 source = str(result.get("source_preview") or "")[:400000]
                 language = str(body.language or extension.lstrip("."))[:24]
@@ -761,9 +766,11 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
                     },
                 }
             manifest = register(
-                [primary], kind,
+                records if task == "image_edit" else [primary],
+                kind,
                 str(body.title or primary.get("filename") or "RevelaAI file"),
-                preview, primary,
+                preview,
+                primary,
             )
             if manifest:
                 result["artifact"] = manifest
@@ -1156,13 +1163,77 @@ def _image_edit_task(body: WorkspaceExecuteInput, user_id: str, request: Request
         content, width, height = edit_image(body.image_base64, body.mime_type, body.operations)
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    artifact = _write_artifact(user_id, content, "RevelaAI-edited-image.png", "image/png",
-                               preview={"type": "image", "width": width, "height": height})
+
+    output_format = str(body.image_options.get("output_format") or "png").strip().lower()
+    output_format = "jpg" if output_format == "jpeg" else output_format
+    if output_format not in {"png", "jpg", "pdf", "svg"}:
+        raise HTTPException(status_code=415, detail={
+            "code": "IMAGE_EXPORT_FORMAT_NOT_SUPPORTED",
+            "message": "Image editing supports PNG, JPG, PDF and SVG exports.",
+        })
+
+    from PIL import Image
+    image = Image.open(io.BytesIO(content)).convert("RGBA")
+    preview_png = io.BytesIO()
+    image.save(preview_png, format="PNG", optimize=True)
+    png_bytes = preview_png.getvalue()
+
+    if output_format == "png":
+        primary_bytes, extension, mime_type = png_bytes, "png", "image/png"
+    elif output_format == "jpg":
+        converted = io.BytesIO()
+        image.convert("RGB").save(converted, format="JPEG", quality=94, optimize=True)
+        primary_bytes, extension, mime_type = converted.getvalue(), "jpg", "image/jpeg"
+    elif output_format == "pdf":
+        converted = io.BytesIO()
+        image.convert("RGB").save(converted, format="PDF", resolution=300.0)
+        primary_bytes, extension, mime_type = converted.getvalue(), "pdf", "application/pdf"
+    else:
+        encoded = base64.b64encode(png_bytes).decode("ascii")
+        svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}"><image width="{width}" height="{height}" '
+            f'href="data:image/png;base64,{encoded}"/></svg>'
+        )
+        primary_bytes, extension, mime_type = svg.encode("utf-8"), "svg", "image/svg+xml"
+
+    preview = {
+        "type": "image",
+        "width": width,
+        "height": height,
+        "format_metadata": {
+            "requested_format": output_format,
+            "svg_export": "embedded_raster" if output_format == "svg" else None,
+        },
+    }
+    artifact = _write_artifact(
+        user_id,
+        primary_bytes,
+        "RevelaAI-edited-image." + extension,
+        mime_type,
+        preview=preview,
+    )
+    extras = []
+    if output_format != "png":
+        extras.append(_write_artifact(
+            user_id, png_bytes, "RevelaAI-edited-image-preview.png", "image/png",
+            preview={"type": "image", "width": width, "height": height},
+        ))
     _record(user_id, "image_generation", request.headers.get("X-Country", "GLOBAL"), started, True)
-    return {"task": "image_edit", "artifact": _download_url(request, artifact),
-            "image": {"width": width, "height": height, "format": "png"},
-            "verification": {"image_decoded": True, "operations_applied": len(body.operations),
-                             "original_image_retained": False}}
+    return {
+        "task": "image_edit",
+        "artifact": _download_url(request, artifact),
+        "additional_files": [_download_url(request, item) for item in extras],
+        "image": {"width": width, "height": height, "format": output_format},
+        "verification": {
+            "image_decoded": True,
+            "operations_applied": len(body.operations),
+            "file_created": True,
+            "artifact_format": extension,
+            "preview_created": True,
+            "original_image_retained": False,
+        },
+    }
 
 
 def _promotion_task(body: WorkspaceExecuteInput, user_id: str, request: Request) -> dict[str, Any]:
