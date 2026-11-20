@@ -404,8 +404,32 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
     if task in {"image_edit", "code", "ui_design"}:
         primary = result.get("artifact")
         if _stored_file(primary):
-            kind = "image" if task == "image_edit" else "other"
-            manifest = register([primary], kind, str(body.title or primary.get("filename") or "RevelaAI file"), primary.get("preview"), primary)
+            if task == "image_edit":
+                kind = "image"
+                preview = primary.get("preview")
+            else:
+                kind = "code"
+                filename = str(primary.get("filename") or "revelaai-source.txt")
+                extension = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ".txt"
+                if extension not in {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql", ".txt"}:
+                    extension = ".txt"
+                source = str(result.get("source_preview") or "")[:400000]
+                language = str(body.language or extension.lstrip("."))[:24]
+                preview = {
+                    **(primary.get("preview") if isinstance(primary.get("preview"), dict) else {}),
+                    "type": "code",
+                    "language": language,
+                    "source_preview": source[:20000],
+                    "editable_source": {
+                        "kind": "code",
+                        "payload": {"source": source, "extension": extension, "language": language},
+                    },
+                }
+            manifest = register(
+                [primary], kind,
+                str(body.title or primary.get("filename") or "RevelaAI file"),
+                preview, primary,
+            )
             if manifest:
                 result["artifact"] = manifest
         return result
