@@ -17,6 +17,8 @@ from ai.json_utils import extract_json
 from services.artifact_service import (
     _load_manifest,
     _serialize,
+    _folder,
+    _file_metadata,
     clear_artifact_edit_proposal,
     get_artifact,
     move_artifact_history,
@@ -239,6 +241,114 @@ def propose_artifact_edit(
     }
 
 
+
+def _render_uploaded_raster(owner_id: str, manifest: dict[str, Any], payload: dict[str, Any]):
+    """Render a bounded set of non-destructive transformations from the preserved original raster."""
+    from PIL import Image, ImageEnhance, ImageOps
+
+    extension = str(payload.get("extension") or "").lower()
+    if extension not in {".png", ".jpg", ".jpeg"}:
+        raise ArtifactEditError("IMAGE_FORMAT_UNSUPPORTED", "Only PNG and JPEG imports can be edited in this release.", 422)
+    base_file_id = str(payload.get("base_file_id") or "")
+    if not re.fullmatch(r"[a-f0-9]{32}", base_file_id):
+        raise ArtifactEditError("IMAGE_SOURCE_MISSING", "The preserved original image is unavailable. The saved original file has not been changed.", 409)
+    _meta_path, _metadata = _file_metadata(owner_id, base_file_id)
+    original_path = _folder(owner_id) / base_file_id
+    if not original_path.is_file():
+        raise ArtifactEditError("IMAGE_SOURCE_MISSING", "The preserved original image is unavailable. The saved original file has not been changed.", 404)
+
+    try:
+        with Image.open(original_path) as opened:
+            width, height = opened.size
+            if width * height > 40_000_000 or width > 8192 or height > 8192:
+                raise ArtifactEditError("IMAGE_TOO_LARGE", "The source image exceeds the native editor pixel limit.", 413)
+            opened.load()
+            has_alpha = "A" in opened.getbands() or "transparency" in opened.info
+            rgba = opened.convert("RGBA") if has_alpha else opened.convert("RGB")
+    except ArtifactEditError:
+        raise
+    except Exception as exc:
+        raise ArtifactEditError("IMAGE_READ_FAILED", "The preserved original image could not be decoded.", 422) from exc
+
+    transform = payload.get("transform") if isinstance(payload.get("transform"), dict) else {}
+    rotation = int(float(transform.get("rotation") or 0))
+    if rotation not in {0, 90, 180, 270}:
+        raise ArtifactEditError("IMAGE_TRANSFORM_INVALID", "Rotation must be 0, 90, 180 or 270 degrees.", 422)
+    if rotation:
+        rgba = rgba.rotate(-rotation, expand=True, resample=Image.Resampling.BICUBIC)
+
+    rgb = rgba.convert("RGB")
+    if bool(transform.get("flip_x")):
+        rgb = ImageOps.mirror(rgb)
+    if bool(transform.get("flip_y")):
+        rgb = ImageOps.flip(rgb)
+
+    def normalized_percent(name: str) -> float:
+        try:
+            value = float(transform.get(name, 100))
+        except (TypeError, ValueError):
+            value = 100.0
+        return max(0.0, min(200.0, value)) / 100.0
+
+    grayscale = max(0.0, min(100.0, float(transform.get("grayscale") or 0))) / 100.0
+    if grayscale:
+        gray = ImageOps.grayscale(rgb).convert("RGB")
+        rgb = Image.blend(rgb, gray, grayscale)
+    rgb = ImageEnhance.Brightness(rgb).enhance(normalized_percent("brightness"))
+    rgb = ImageEnhance.Contrast(rgb).enhance(normalized_percent("contrast"))
+    rgb = ImageEnhance.Color(rgb).enhance(normalized_percent("saturation"))
+    if has_alpha:
+        alpha = rgba.getchannel("A")
+        if rotation:
+            # The alpha channel must follow the same orientation as the RGB image.
+            with Image.open(original_path) as opened:
+                source_alpha = opened.convert("RGBA").getchannel("A")
+            source_alpha = source_alpha.rotate(-rotation, expand=True, resample=Image.Resampling.BICUBIC)
+            if bool(transform.get("flip_x")):
+                source_alpha = ImageOps.mirror(source_alpha)
+            if bool(transform.get("flip_y")):
+                source_alpha = ImageOps.flip(source_alpha)
+            alpha = source_alpha
+        elif bool(transform.get("flip_x")):
+            alpha = ImageOps.mirror(alpha)
+        if bool(transform.get("flip_y")):
+            alpha = ImageOps.flip(alpha)
+        rgb.putalpha(alpha)
+    return rgb
+
+
+def _raster_output_record(
+    owner_id: str,
+    image: Any,
+    title: str,
+    format_name: str,
+    *,
+    preview: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from PIL import Image
+
+    normalized = str(format_name or "").upper()
+    stream = io.BytesIO()
+    base = _safe_name(title, "")
+    if normalized == "PNG":
+        filename, mime = base + ".png", "image/png"
+        image.save(stream, format="PNG", optimize=True)
+    elif normalized in {"JPG", "JPEG"}:
+        filename, mime = base + ".jpg", "image/jpeg"
+        image.convert("RGB").save(stream, format="JPEG", quality=94, optimize=True)
+    elif normalized == "PDF":
+        filename, mime = base + ".pdf", "application/pdf"
+        image.convert("RGB").save(stream, format="PDF", resolution=300.0)
+    else:
+        raise ArtifactEditError("IMAGE_EXPORT_FORMAT_UNSUPPORTED", "Choose PNG, JPG or PDF for image export.", 422)
+    details = {"type": "image", "width": image.width, "height": image.height}
+    if preview:
+        details.update(preview)
+    return _write_artifact(
+        owner_id, stream.getvalue(), filename, mime,
+        preview=details, retention_seconds=7 * 86400,
+    )
+
 def _render_new_version(
     owner_id: str,
     artifact_id: str,
@@ -254,7 +364,27 @@ def _render_new_version(
     primary_file_id: str | None = None
     new_preview: dict[str, Any]
 
-    if kind == "image":
+    if kind == "image" and isinstance(source.get("transform"), dict):
+        image = _render_uploaded_raster(owner_id, manifest, source)
+        extension = str(source.get("extension") or ".png").lower()
+        primary_format = "PNG" if extension == ".png" else "JPG"
+        record = _raster_output_record(
+            owner_id, image, _safe_name(title, "") + "-v" + str(int(manifest.get("next_version") or 2)),
+            primary_format,
+        )
+        records = [record]
+        primary_file_id = str(record.get("file_id") or "")
+        new_preview = {
+            "type": "image",
+            "width": image.width,
+            "height": image.height,
+            "editable_source": {"kind": "image", "payload": source},
+            "compatibility": {
+                "level": "editable",
+                "warnings": ["The editor applies bounded, non-destructive raster adjustments. Layer-based editing and crop tools are not included in this release."],
+            },
+        }
+    elif kind == "image":
         brief = source.get("brief")
         if not isinstance(brief, dict):
             raise ArtifactEditError("IMAGE_SOURCE_INVALID", "The design source is not available for rendering.", 409)
