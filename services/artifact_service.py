@@ -510,8 +510,8 @@ def refresh_artifact_downloads(
         metadata["expires_at"] = expires
         _atomic_json(meta_path, metadata)
 
-    manifest["download_expires_at"] = expires
-    _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
+    # Signed links are derived from each file's refreshed metadata. Do not
+    # rewrite the manifest here; link refresh is not a content modification.
     artifact = _serialize(owner_id, manifest)
     return artifact, str(artifact["format_downloads"].get(selected) or "")
 
