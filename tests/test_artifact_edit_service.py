@@ -314,7 +314,7 @@ def test_code_repair_rejects_source_over_limit_before_calling_provider(tmp_path,
 
 def test_native_code_editor_saves_supported_non_browser_language_versions(tmp_path, monkeypatch):
     _store(monkeypatch, tmp_path)
-    artifact, original = _code_artifact(source="package main\\n\\nfunc main() {}\\n")
+    artifact, original = _code_artifact(source="package main\n\nfunc main() {}\n")
     opened = artifact_edit_service.transition_artifact_editor(
         "code-edit-user", artifact["id"], "user_opened",
     )
@@ -326,7 +326,7 @@ def test_native_code_editor_saves_supported_non_browser_language_versions(tmp_pa
         {
             "kind": "code",
             "payload": {
-                "source": "package main\\n\\nfunc main() { println(\"hello\") }\\n",
+                "source": "package main\n\nfunc main() { println(\"hello\") }\n",
                 "extension": ".go",
                 "language": "go",
             },
@@ -336,4 +336,4 @@ def test_native_code_editor_saves_supported_non_browser_language_versions(tmp_pa
 
     assert updated["version"] == 2
     assert updated["editable_source"]["payload"]["extension"] == ".go"
-    assert updated["editable_source"]["payload"]["source"] == "package main\\n\\nfunc main() { println(\"hello\") }\\n"
+    assert updated["editable_source"]["payload"]["source"] == "package main\n\nfunc main() { println(\"hello\") }\n"
