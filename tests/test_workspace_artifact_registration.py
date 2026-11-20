@@ -132,7 +132,7 @@ def test_generated_image_edit_is_registered_with_image_studio_source(monkeypatch
 def test_generated_code_is_registered_with_editable_source_for_the_code_ide(monkeypatch, tmp_path):
     request = _setup(monkeypatch, tmp_path)
     owner = "workspace-code-user"
-    source = "def hello():\\n    return 'hello'\\n"
+    source = "def hello():\n    return 'hello'\n"
     generated = _write_artifact(
         owner, source.encode("utf-8"), "hello.py", "text/x-python",
         preview={"type": "code", "language": "python", "characters": len(source)},
