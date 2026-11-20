@@ -32,7 +32,7 @@ from ai.gemini_tool_gateway import mark_core_usage, requires_automation_entitlem
 from ai.json_utils import enforce_base_schema, error_response, extract_json
 from fastapi_routes.auth import authenticate_identity
 from revelai.core.agi_manifest import get_self_description_answer
-from services.ai_service import detect_capability, process_message
+from services.ai_service import detect_capability, is_presentation_export_request, process_message
 from services.revenue_entitlements import check_entitlement
 from services.conversation_store import save_image_conversation
 from services.document_service import process_uploaded_document
@@ -428,10 +428,17 @@ def _ai_sync(
         if preferences_context:
             previous_context = (previous_context + [preferences_context])[-MAX_HISTORY:]
 
-        intent = classify_intent(message)
+        presentation_export_request = is_presentation_export_request(message)
+        # The title and slide copy describe capabilities that may themselves
+        # require premium services. They do not change the requested PPTX into
+        # an image or automation action.
+        intent = "general" if presentation_export_request else classify_intent(message)
         # Tool creation and Core operations use the same automation grant
         # regardless of whether the request arrives as text or an attachment.
-        allow_automation_tools = requires_automation_entitlement(message, intent=intent)
+        allow_automation_tools = (
+            False if presentation_export_request
+            else requires_automation_entitlement(message, intent=intent)
+        )
         if allow_automation_tools:
             _, tool_entitlement_error = check_entitlement(
                 authorization,
