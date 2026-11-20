@@ -389,7 +389,7 @@ def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, 
             })
         else:
             text = decoded_text
-            payload = {"title": Path(filename).stem[:180], "sections": _sections_from_text(text, markdown=extension == ".md"), "document_style": "standard", "official_metadata": {}}
+            payload = {"title": Path(filename).stem[:180], "extension": extension, "sections": _sections_from_text(text, markdown=extension == ".md"), "document_style": "standard", "official_metadata": {}}
             preview.update({"type": "document", "sections": payload["sections"], "compatibility": {"level": "editable", "warnings": []}})
     elif extension in _CODE_EXTENSIONS:
         source = content.decode("utf-8-sig")
