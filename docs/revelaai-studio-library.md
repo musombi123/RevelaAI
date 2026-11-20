@@ -14,7 +14,7 @@ The artifact registry is shared by AI-generated deliverables and user-uploaded f
 
 The upload route accepts PDF, PNG, JPG/JPEG, GIF, safe SVG, DOCX, PPTX, XLSX, CSV, TXT, Markdown, JS/JSX, TS/TSX, Python, HTML, CSS, JSON and SQL, up to 15 MB.
 
-DOCX, XLSX, PPTX and CSV import into bounded structured editor models. TXT, Markdown and supported source-code files import as text models. PDFs are read-only in this release. Raster images and SVGs are preview-only in this release.
+DOCX, XLSX, PPTX and CSV import into bounded structured editor models. TXT, Markdown and supported source-code files import as text models. PNG/JPEG imports support basic non-destructive transforms. PDFs are read-only; GIF/SVG are preview-only in this release. Oversized files and Office content that the native editor cannot safely round-trip are retained in read-only mode.
 
 Office import is intentionally conservative. Complex formatting, images, macros, charts, animations, external workbook links, SmartArt and other advanced elements may not round-trip. The original uploaded file remains version 1. Files with embedded Word/PowerPoint pictures are locked against a text-only save that would drop those images.
 
@@ -23,6 +23,7 @@ Office packages are checked for entry count, expansion size, compression ratio a
 ## Version and export rules
 
 - Native Studio saves include the expected artifact version and create a new immutable version.
+- The first imported/generated file remains separately addressable as the original source after later edits and exports.
 - Version conflicts return HTTP 409 instead of overwriting a newer version.
 - Studio saves and version restores retain the Studio edit session until the user returns to chat.
 - User-uploaded artifacts do not automatically start Canva import jobs.
