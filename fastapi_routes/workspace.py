@@ -236,7 +236,6 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
     """Infer a supported requested file extension without overriding explicit API choices."""
     text = str(body.prompt or "")
     has_explicit_format = "format" in body.model_fields_set
-    has_explicit_task = "task" in body.model_fields_set
     if not _PRESENTATION_CREATION_RE.search(text):
         return
 
@@ -1111,7 +1110,7 @@ def _image_task(body: WorkspaceExecuteInput, user_id: str, request: Request, *, 
     return {
         "task": "promotion" if promotion else "image",
         "artifact": artifact,
-        "image": {"url": artifact.get("download_url"), "format": requested_image_format,
+        "image": {"url": asset.get("downloads", {}).get("png") or artifact.get("preview_url") or artifact.get("download_url"), "format": requested_image_format,
                   "width": asset["width"], "height": asset["height"],
                   "aspect_ratio": asset["aspect_ratio"]},
         "downloads": asset.get("downloads", {}),
