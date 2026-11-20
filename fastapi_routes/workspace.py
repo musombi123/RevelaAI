@@ -827,6 +827,13 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         return result
     return result
 
+def _enforce_workspace_task_quota(user_id: str, tier: str, timezone_name: str, task: str) -> None:
+    """Use the dedicated image allowance for image jobs, not the general job cap."""
+    if task in {"image", "image_edit"}:
+        return
+    _enforce_limit(user_id, "workspace_execute", tier, timezone_name)
+
+
 def _image_entitlement(request: Request):
     _details, error = check_entitlement(
         request.headers.get("Authorization", ""),
@@ -1381,9 +1388,11 @@ def execute_workspace(body: WorkspaceExecuteInput, request: Request):
     _object_id, user_id = _identity(request, {"task": body.task})
     entitlement = _entitlement(request)
     tier = _plan_tier(entitlement)
-    _enforce_limit(user_id, "workspace_execute", tier, _request_timezone(request))
     _infer_presentation_format(body)
     task = _task_for(body)
+    _enforce_workspace_task_quota(
+        user_id, tier, _request_timezone(request), task
+    )
     safety_payload = {
         "task": task, "prompt": body.prompt[:12000], "format": body.format,
         "operations": body.operations, "dataset_present": body.dataset is not None,

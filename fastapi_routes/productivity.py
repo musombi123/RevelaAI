@@ -63,7 +63,7 @@ TOOL_CATALOG = [
     {"id":"robotics","label":"Robotics","description":"Kinematics, control design, URDF and safe robotics engineering.","phase":3,"free":False,"plus":True},
 ]
 
-FREE_CAPS = {"research_global":5,"spreadsheet":2,"word":1,"powerpoint":1,"sandbox_python":1,"workspace_execute":2,"artifact_upload":5,"image_generation":6}
+FREE_CAPS = {"research_global":5,"spreadsheet":2,"word":1,"powerpoint":1,"sandbox_python":1,"workspace_execute":2,"artifact_upload":5,"image_generation":7}
 PLUS_CAPS = {"research_global":60,"spreadsheet":40,"word":20,"powerpoint":20,"sandbox_python":10,"workspace_execute":30,"artifact_upload":50,"image_generation":150}
 PRO_CAPS = {"research_global":250,"spreadsheet":150,"word":80,"powerpoint":80,"sandbox_python":60,"workspace_execute":100,"artifact_upload":200,"image_generation":500}
 
