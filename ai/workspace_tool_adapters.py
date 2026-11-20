@@ -16,6 +16,8 @@ import hashlib
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from fastapi import HTTPException
+
 logger = logging.getLogger("revelaai.workspace_tools")
 
 WORKSPACE_TOOL_DECLARATIONS: list[dict[str, Any]] = [
@@ -434,7 +436,7 @@ def _dispatch_workspace_tool(
     from services.revenue_entitlements import check_entitlement
 
     entitlement, entitlement_error = check_entitlement(
-        authorization, hub="smart_ai", feature="advanced_ai"
+        authorization, hub="smart_ai", feature="advanced_ai", request_id=trace_id
     )
     tier = _plan_tier(entitlement or {})
     if entitlement_error is not None:
@@ -473,7 +475,7 @@ def _dispatch_workspace_tool(
 
     if name == "revelaai_generate_image":
         _image_entitlement, image_error = check_entitlement(
-            authorization, hub="smart_ai", feature="image_generation"
+            authorization, hub="smart_ai", feature="image_generation", request_id=trace_id
         )
         if image_error is not None:
             denial = _entitlement_payload(image_error)
@@ -633,6 +635,29 @@ def _dispatch_workspace_tool(
                 "source_execution": False,
                 "human_review_recommended": True,
             },
+        }
+    except HTTPException as exc:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        code = str(detail.get("code") or (
+            "WORKSPACE_QUOTA_UNAVAILABLE" if exc.status_code >= 500 else
+            "WORKSPACE_QUOTA_LIMIT_REACHED" if exc.status_code == 429 else
+            "WORKSPACE_PLAN_NOT_ENABLED"
+        ))
+        logger.warning(
+            "Workspace tool rejected by quota/control gate | tool=%s status=%s code=%s elapsed_ms=%s request_id=%s",
+            name, exc.status_code, code, elapsed_ms, trace_id or "none",
+        )
+        return {
+            "tool": name,
+            "status": "unavailable" if exc.status_code >= 500 else "blocked",
+            "executed": False,
+            "stage": stage,
+            "error_code": code,
+            "reason": "workspace_quota_or_control_gate",
+            "message": str(detail.get("message") or (detail if isinstance(exc.detail, str) else "The workspace allowance or platform control did not permit this operation.")),
+            "retryable": exc.status_code == 429 or exc.status_code >= 500,
+            "request_id": trace_id or None,
         }
     except Exception as exc:
         elapsed_ms = int((time.monotonic() - started) * 1000)
