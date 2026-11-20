@@ -290,6 +290,11 @@ def create_artifact_file(
         owner_id, content, filename, mime_type,
         preview=preview, retention_seconds=7 * 86400,
     )
+    if isinstance(preview, dict) and isinstance(preview.get("editable_source"), dict):
+        editable = preview["editable_source"]
+        payload = editable.get("payload")
+        if editable.get("kind") == "image" and isinstance(payload, dict):
+            payload["base_file_id"] = str(stored.get("file_id") or "")
     return register_artifact(
         owner_id, [stored], artifact_type=artifact_type, title=title,
         preview=preview, primary_file_id=str(stored.get("file_id") or ""),
