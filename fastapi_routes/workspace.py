@@ -274,7 +274,7 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
             before = text[max(0, named.start() - 48):named.start()]
             after = text[named.end():named.end() + 24]
             export_cue = (
-                re.search(r"\b(?:as|to|into|format|extension|file|export|save|download|create|make|prepare|generate|produce|build)\b", before, re.IGNORECASE)
+                re.search(r"\b(?:as|to|into|format|extension|file|export|save|download|create|make|prepare|generate|produce|build|need|want|require|provide|deliver|attach|give)\b", before, re.IGNORECASE)
                 or re.match(r"\s*(?:file|format|export|output|document|workbook|deck)\b", after, re.IGNORECASE)
                 or str(named.group(1) or "").lower() in {"pptx", "docx", "xlsx", "csv", "pdf", "md", "txt"}
             )
