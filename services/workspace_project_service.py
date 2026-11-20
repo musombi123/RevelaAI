@@ -298,11 +298,23 @@ def create_web_project(
             raise WorkspaceProjectInProgress("A matching project request is already reserved. Retry with the same idempotency key.") from exc
         if existing.get("payload_sha256") != payload_hash:
             raise ValueError("This idempotency key has already been used for a different project payload.")
-        if existing.get("status") == "completed":
+        if existing.get("status") in {"completed", "pending"} and isinstance(existing.get("result"), dict):
             result = existing.get("result")
             if _idempotent_project_is_complete(owner_id, result):
+                if existing.get("status") != "completed":
+                    _write_text_atomic(
+                        record_path,
+                        json.dumps(
+                            {**reservation, "status": "completed", "completed_at": int(time.time()), "result": result},
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
+                    )
                 return result
-            raise RuntimeError("The previously generated project is incomplete on disk; no duplicate project was created.")
+            if existing.get("status") == "completed":
+                raise RuntimeError("The previously generated project is incomplete on disk; no duplicate project was created.")
+        if existing.get("status") == "completed":
+            raise RuntimeError("The previously generated project receipt is incomplete; no duplicate project was created.")
         created_at = int(existing.get("created_at") or 0)
         if existing.get("status") == "pending" and int(time.time()) - created_at > 30 * 60:
             # A stale reservation is recoverable after a crashed generator. A live
@@ -317,6 +329,7 @@ def create_web_project(
         raise WorkspaceProjectInProgress("This project request is already being processed. Retry with the same idempotency key.")
 
     generated = False
+    result: dict[str, Any] | None = None
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(reservation, handle, ensure_ascii=False, separators=(",", ":"))
@@ -326,6 +339,16 @@ def create_web_project(
         generated = True
         if not _idempotent_project_is_complete(owner_id, result):
             raise RuntimeError("Project generation did not pass filesystem verification.")
+
+        # Persist the verified project result while the reservation is still
+        # pending first. If the final status write fails or the process crashes,
+        # a retry can recover these exact project files without creating a
+        # second project.
+        recoverable = {**reservation, "status": "pending", "result": result}
+        _write_text_atomic(
+            record_path,
+            json.dumps(recoverable, ensure_ascii=False, separators=(",", ":")),
+        )
         completed = {
             **reservation,
             "status": "completed",
@@ -339,8 +362,17 @@ def create_web_project(
         return result
     except Exception:
         # Only release a reservation when generation did not complete. Once files
-        # exist, keep the reservation to prevent a retry from duplicating them.
-        if not generated:
+        # exist, keep a recoverable result where possible to prevent duplicate runs.
+        if generated and result and _idempotent_project_is_complete(owner_id, result):
+            try:
+                recoverable = {**reservation, "status": "pending", "result": result}
+                _write_text_atomic(
+                    record_path,
+                    json.dumps(recoverable, ensure_ascii=False, separators=(",", ":")),
+                )
+            except OSError:
+                pass
+        elif not generated:
             try:
                 record_path.unlink()
             except FileNotFoundError:
