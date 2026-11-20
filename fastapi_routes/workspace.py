@@ -282,12 +282,12 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
     descriptor = _EXPORT_EXTENSIONS.get(extension)
     if descriptor:
         task, format_name, language, image_format = descriptor
-        if task == "image" and extension == "pdf":
-            task = "image" if re.search(
-                r"\b(?:image|picture|photo|graphic|illustration|poster|flyer|logo|banner|diagram|chart)\b",
-                text,
-                re.IGNORECASE,
-            ) else "document"
+        if extension == "pdf" and re.search(
+            r"\b(?:create|generate|design|draw|export|save)\b[\s\S]{0,55}\b(?:image|picture|photo|graphic|illustration|poster|flyer|logo|banner|diagram|chart)\b",
+            text,
+            re.IGNORECASE,
+        ):
+            task, image_format = "image", "pdf"
         if body.task == "auto":
             body.task = task
         if format_name and not has_explicit_format and body.format == "word":
