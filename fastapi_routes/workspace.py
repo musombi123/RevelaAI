@@ -477,7 +477,34 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         if _stored_file(primary):
             if task == "image_edit":
                 kind = "image"
-                preview = primary.get("preview")
+                preview = dict(primary.get("preview") or {})
+                extension = "." + str(primary.get("filename") or "image.png").rsplit(".", 1)[-1].lower()
+                if extension in {".png", ".jpg", ".jpeg"}:
+                    preview.update({
+                        "type": "image",
+                        "editable_source": {
+                            "kind": "image",
+                            "payload": {
+                                "base_file_id": str(primary.get("file_id") or ""),
+                                "extension": extension,
+                                "width": preview.get("width"),
+                                "height": preview.get("height"),
+                                "transform": {
+                                    "rotation": 0,
+                                    "brightness": 100,
+                                    "contrast": 100,
+                                    "saturation": 100,
+                                    "grayscale": 0,
+                                    "flip_x": False,
+                                    "flip_y": False,
+                                },
+                            },
+                        },
+                        "compatibility": {
+                            "level": "editable",
+                            "warnings": ["This generated image is the preserved source for subsequent non-destructive adjustments."],
+                        },
+                    })
             else:
                 kind = "code"
                 filename = str(primary.get("filename") or "revelaai-source.txt")
@@ -517,7 +544,7 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         preview_file = result.get("document_preview")
         records = [item for item in (document, preview_file) if _stored_file(item)]
         if records:
-            manifest = register(records, "document", str(body.title or "RevelaAI campaign"), result.get("campaign"), document if _stored_file(document) else records[0])
+            manifest = register(records, "document", str(body.title or "RevelaAI campaign"), result.get("document_source") or result.get("campaign"), document if _stored_file(document) else records[0])
             if manifest:
                 result["document"] = manifest
                 result["document_preview"] = manifest.get("format_downloads", {}).get("PDF")
@@ -880,6 +907,7 @@ def _promotion_task(body: WorkspaceExecuteInput, user_id: str, request: Request)
         "task": "promotion", "campaign": campaign,
         "document": _download_url(request, doc["primary"]),
         "document_preview": _download_url(request, doc["preview_file"]),
+        "document_source": doc.get("preview"),
         "poster": poster, "provider": provider,
         "verification": {"required_copy_fields_present": True, "unsupported_factual_claims_prohibited": True},
     }
