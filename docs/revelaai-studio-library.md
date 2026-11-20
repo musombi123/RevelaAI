@@ -23,6 +23,7 @@ Office packages are checked for entry count, expansion size, compression ratio a
 ## Version and export rules
 
 - Native Studio saves include the expected artifact version and create a new immutable version.
+- Active Studio edit sessions use a four-hour lease renewed by saves; an abandoned session automatically releases its editing lock.
 - The first imported/generated file remains separately addressable as the original source after later edits and exports.
 - Version conflicts return HTTP 409 instead of overwriting a newer version.
 - Studio saves and version restores retain the Studio edit session until the user returns to chat.
