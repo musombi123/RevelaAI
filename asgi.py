@@ -227,27 +227,6 @@ async def asgi_security_and_throttle(request: Request, call_next):
     return _secure_response(response, request_id)
 
 
-# Starlette inserts middleware at the front of its stack. Register CORS after
-# the custom request middleware above so it wraps that middleware as well.
-# This ensures browser clients receive CORS headers even when an inner handler
-# fails unexpectedly and ServerErrorMiddleware has to generate a 500 response.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=list(CORS_ORIGINS),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=[
-        "Content-Type",
-        "Authorization",
-        "X-Revela-License",
-        "userId",
-        "X-User-ID",
-        "X-Session-ID",
-        "X-Request-ID",
-    ],
-)
-
-
 def _secure_response(response, request_id: str):
     response.headers.setdefault("X-Request-ID", request_id)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -423,3 +402,23 @@ app.include_router(agrodoctor_router)
 app.include_router(whatsapp_router)
 app.include_router(voice_router)
 app.include_router(rtb_router)
+
+# Wrap the fully configured FastAPI app rather than relying on user-middleware
+# ordering. The outer wrapper also adds CORS headers to 500 responses generated
+# by Starlette's ServerErrorMiddleware, so the browser can read the real failure.
+fastapi_app = app
+app = CORSMiddleware(
+    fastapi_app,
+    allow_origins=list(CORS_ORIGINS),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "X-Revela-License",
+        "userId",
+        "X-User-ID",
+        "X-Session-ID",
+        "X-Request-ID",
+    ],
+)
