@@ -14,13 +14,17 @@ from typing import Any
 from pydantic import BaseModel, Field
 from zipfile import BadZipFile, ZipFile
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 
 from services.artifact_service import (
     create_artifact_file, get_artifact, list_artifacts,
-    refresh_artifact_downloads, update_artifact_canva,
+    refresh_artifact_downloads, update_artifact_canva, update_artifact_metadata,
 )
+from services.artifact_edit_service import (
+    ArtifactEditError, export_artifact_format, save_native_artifact_source,
+)
+from services.artifact_import_service import build_import_preview
 from fastapi_routes.productivity import (
     _enforce_limit, _entitlement, _identity, _plan_tier, _record,
     _request_timezone, _safety,
@@ -184,6 +188,15 @@ _ALLOWED = {
     ".csv": "text/csv",
     ".txt": "text/plain",
     ".md": "text/markdown",
+    ".js": "text/javascript",
+    ".jsx": "text/javascript",
+    ".ts": "text/typescript",
+    ".tsx": "text/typescript",
+    ".py": "text/x-python",
+    ".html": "text/html",
+    ".css": "text/css",
+    ".json": "application/json",
+    ".sql": "application/sql",
 }
 _OFFICE_MARKERS = {
     ".docx": "word/document.xml",
@@ -207,13 +220,21 @@ def _rate_limit(key: str, limit: int = 60) -> None:
 
 
 def _validated_upload(upload: UploadFile, content: bytes) -> tuple[str, str]:
-    filename = Path(str(upload.filename or "")).name
+    filename = str(upload.filename or "").replace(chr(92), "/").split("/")[-1].strip()
+    filename = "".join(char for char in filename if ord(char) >= 32 and ord(char) != 127)
     extension = Path(filename).suffix.lower()
     if not filename or extension not in _ALLOWED:
-        raise HTTPException(status_code=415, detail="Supported uploads: PDF, PNG, JPG, GIF, safe SVG, DOCX, PPTX, XLSX, CSV, TXT and Markdown.")
+        raise HTTPException(status_code=415, detail="Supported uploads: PDF, PNG, JPG, GIF, safe SVG, DOCX, PPTX, XLSX, CSV, TXT, Markdown, JavaScript, TypeScript, Python, HTML, CSS, JSON and SQL.")
     declared = str(upload.content_type or "").split(";", 1)[0].strip().lower()
     expected = _ALLOWED[extension]
-    if declared and declared not in {expected, "application/octet-stream", "text/plain"}:
+    accepted_mime_types = {expected, "application/octet-stream", "text/plain"}
+    if extension in {".js", ".jsx"}:
+        accepted_mime_types.update({"application/javascript", "text/javascript"})
+    if extension in {".ts", ".tsx"}:
+        accepted_mime_types.update({"application/typescript", "text/typescript"})
+    if extension == ".json":
+        accepted_mime_types.add("text/json")
+    if declared and declared not in accepted_mime_types:
         raise HTTPException(status_code=415, detail="The file extension and declared media type do not match.")
     if not content:
         raise HTTPException(status_code=422, detail="The uploaded file is empty.")
@@ -237,16 +258,30 @@ def _validated_upload(upload: UploadFile, content: bytes) -> tuple[str, str]:
     if extension in _OFFICE_MARKERS:
         try:
             with ZipFile(io.BytesIO(content)) as archive:
-                names = set(archive.namelist())
+                members = archive.infolist()
+                if len(members) > 4000:
+                    raise HTTPException(status_code=422, detail="The Office document contains too many package entries.")
+                expanded_bytes = sum(max(0, int(item.file_size)) for item in members)
+                if expanded_bytes > 50 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="The expanded Office document exceeds the 50 MB import limit.")
+                for item in members:
+                    if item.file_size > 0 and item.compress_size == 0:
+                        raise HTTPException(status_code=422, detail="The Office document package contains an invalid compressed entry.")
+                    if item.compress_size > 0 and item.file_size / item.compress_size > 200:
+                        raise HTTPException(status_code=422, detail="The Office document compression ratio is too high for safe import.")
+                    normalized_name = item.filename.replace(chr(92), "/")
+                    if normalized_name.startswith("/") or any(part == ".." for part in normalized_name.split("/")):
+                        raise HTTPException(status_code=422, detail="The Office document package contains an unsafe path.")
+                names = {item.filename for item in members}
                 if "[Content_Types].xml" not in names or _OFFICE_MARKERS[extension] not in names:
                     raise HTTPException(status_code=422, detail="The Office document package is invalid.")
         except BadZipFile as exc:
             raise HTTPException(status_code=422, detail="The Office document package is invalid.") from exc
-    if extension in {".csv", ".txt", ".md"}:
+    if extension in {".csv", ".txt", ".md", ".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql"}:
         try:
             content.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
-            raise HTTPException(status_code=422, detail="Text uploads must use UTF-8 encoding.") from exc
+            raise HTTPException(status_code=422, detail="Text and source-code uploads must use UTF-8 encoding.") from exc
     return filename[:180], expected
 
 
@@ -259,6 +294,8 @@ def _artifact_type(extension: str) -> str:
         return "spreadsheet"
     if extension in {".pdf", ".docx", ".csv", ".txt", ".md"}:
         return "document"
+    if extension in {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql"}:
+        return "code"
     return "other"
 
 
@@ -271,6 +308,25 @@ class ArtifactEditInput(BaseModel):
     mode: str = Field(default="do_it_for_me", pattern="^(guide_me|do_it_for_me)$")
     proposal_id: str = Field(default="", max_length=64)
     expected_version: int | None = Field(default=None, ge=1)
+    studio_session: bool = False
+
+
+class ArtifactContentSaveInput(BaseModel):
+    expected_version: int = Field(ge=1)
+    source: dict[str, Any]
+
+
+class ArtifactExportInput(BaseModel):
+    format: str = Field(pattern="^(DOCX|PDF|XLSX|CSV|PPTX|PNG|JPG|JPEG|TXT|JS|JSX|TS|TSX|PY|HTML|CSS|JSON|SQL)$")
+    expected_version: int = Field(ge=1)
+
+
+class ArtifactMetadataInput(BaseModel):
+    title: str | None = Field(default=None, max_length=180)
+    folder: str | None = Field(default=None, max_length=100)
+    tags: list[str] | None = Field(default=None, max_length=20)
+    trashed: bool | None = None
+
 
 
 @router.post("/{artifact_id}/edit")
@@ -320,6 +376,7 @@ def edit_artifact(artifact_id: str, body: ArtifactEditInput, request: Request):
 
         artifact = transition_artifact_editor(
             user_id, artifact_id, body.action, mode=body.mode,
+            studio_session=body.studio_session,
         )
         return {
             "status": "success",
@@ -349,11 +406,30 @@ def edit_artifact(artifact_id: str, body: ArtifactEditInput, request: Request):
 
 
 @router.get("")
-def get_artifacts(request: Request, limit: int = 50):
+def get_artifacts(
+    request: Request,
+    limit: int = 50,
+    q: str = "",
+    type: str = "",
+    folder: str | None = None,
+    include_trash: bool = False,
+    trash_only: bool = False,
+):
     _object_id, user_id = _identity(request)
     _rate_limit("list:" + hashlib.sha256(user_id.encode()).hexdigest(), 120)
-    safety = _safety("artifact_delivery", {"operation": "list", "limit": limit})
-    return {"status": "success", "artifacts": list_artifacts(user_id, limit), "safety": safety}
+    safety = _safety("artifact_delivery", {
+        "operation": "list", "limit": limit, "query": str(q or "")[:120],
+        "type": str(type or "")[:32], "folder": str(folder or "")[:100],
+        "include_trash": bool(include_trash), "trash_only": bool(trash_only),
+    })
+    return {
+        "status": "success",
+        "artifacts": list_artifacts(
+            user_id, limit, query=q, artifact_type=type,
+            folder=folder, include_trash=include_trash, trashed_only=trash_only,
+        ),
+        "safety": safety,
+    }
 
 
 @router.get("/{artifact_id}")
@@ -394,8 +470,93 @@ def export_artifact(artifact_id: str, request: Request, format: str | None = Non
     }
 
 
+
+
+@router.patch("/{artifact_id}")
+def patch_artifact_metadata(artifact_id: str, body: ArtifactMetadataInput, request: Request):
+    _object_id, user_id = _identity(request, body.model_dump(exclude_unset=True))
+    _rate_limit("metadata:" + hashlib.sha256(user_id.encode()).hexdigest(), 60)
+    safety = _safety("artifact_library", {
+        "operation": "update_metadata", "artifact_id": artifact_id,
+        "title_changed": body.title is not None,
+        "folder_changed": body.folder is not None,
+        "tags_changed": body.tags is not None,
+        "trash_changed": body.trashed is not None,
+    })
+    try:
+        artifact = update_artifact_metadata(
+            user_id, artifact_id, title=body.title, folder=body.folder,
+            tags=body.tags, trashed=body.trashed,
+        )
+        return {"status": "success", "artifact": artifact, "safety": safety}
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.delete("/{artifact_id}")
+def trash_artifact(artifact_id: str, request: Request):
+    _object_id, user_id = _identity(request)
+    _rate_limit("trash:" + hashlib.sha256(user_id.encode()).hexdigest(), 30)
+    safety = _safety("artifact_library", {"operation": "move_to_trash", "artifact_id": artifact_id})
+    try:
+        artifact = update_artifact_metadata(user_id, artifact_id, trashed=True)
+        return {"status": "success", "artifact": artifact, "safety": safety}
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+
+
+@router.put("/{artifact_id}/content")
+def save_artifact_content(artifact_id: str, body: ArtifactContentSaveInput, request: Request):
+    _object_id, user_id = _identity(request, {"expected_version": body.expected_version})
+    user_key = hashlib.sha256(user_id.encode()).hexdigest()
+    _rate_limit("content-save:" + user_key, 40)
+    safety = _safety("artifact_editor", {
+        "operation": "save_native_source", "artifact_id": artifact_id,
+        "expected_version": body.expected_version,
+    })
+    try:
+        artifact = save_native_artifact_source(
+            user_id, artifact_id, body.source,
+            expected_version=body.expected_version,
+        )
+        return {"status": "success", "artifact": artifact, "safety": safety}
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    except ArtifactEditError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+
+
+@router.post("/{artifact_id}/exports")
+def create_artifact_export(artifact_id: str, body: ArtifactExportInput, request: Request):
+    _object_id, user_id = _identity(request, body.model_dump())
+    user_key = hashlib.sha256(user_id.encode()).hexdigest()
+    _rate_limit("create-export:" + user_key, 20)
+    safety = _safety("artifact_export", {
+        "operation": "create_requested_export", "artifact_id": artifact_id,
+        "format": body.format, "expected_version": body.expected_version,
+    })
+    try:
+        artifact, download_url = export_artifact_format(
+            user_id, artifact_id, body.format,
+            expected_version=body.expected_version,
+        )
+        return {
+            "status": "success", "artifact": artifact,
+            "export": {"format": body.format, "download_url": download_url, "expires_in_seconds": 86400},
+            "safety": safety,
+        }
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    except ArtifactEditError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("")
-async def upload_artifact(request: Request, file: UploadFile = File(...), title: str = ""):
+async def upload_artifact(request: Request, file: UploadFile = File(...), title: str = Form("")):
     _object_id, user_id = _identity(request)
     user_key = hashlib.sha256(user_id.encode()).hexdigest()
     _rate_limit("upload:" + user_key, 10)
@@ -415,11 +576,27 @@ async def upload_artifact(request: Request, file: UploadFile = File(...), title:
         if len(raw) > _MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Artifact uploads are limited to 15 MB.")
         filename, mime_type = _validated_upload(file, raw)
+        try:
+            artifact_type, preview = build_import_preview(filename, raw)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            LOG.exception("Artifact import parsing failed | extension=%s", Path(filename).suffix.lower())
+            raise HTTPException(
+                status_code=422,
+                detail="This file could not be safely converted for Studio. The upload was not saved; your original file remains unchanged.",
+            ) from exc
+        if isinstance(preview.get("editable_source"), dict):
+            payload = preview["editable_source"].get("payload")
+            if isinstance(payload, dict):
+                payload["title"] = str(title or Path(filename).stem)[:180]
+        preview["filename"] = filename
         artifact = create_artifact_file(
             user_id, raw, filename, mime_type,
-            artifact_type=_artifact_type(Path(filename).suffix.lower()),
+            artifact_type=artifact_type,
             title=str(title or Path(filename).stem)[:180],
-            preview={"type": _artifact_type(Path(filename).suffix.lower()), "filename": filename},
+            preview=preview,
+            source="uploaded",
         )
         succeeded = True
         return {"status": "success", "artifact": artifact, "safety": safety, "tier": tier}

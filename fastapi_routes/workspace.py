@@ -33,7 +33,7 @@ from services.artifact_service import register_artifact, register_image_asset
 from services.design_formats import list_design_presets
 from services.workspace_engine import (
     analyze_dataset, edit_image, extract_code_block, markdown_to_sections,
-    markdown_to_slides, parse_dataset, render_analysis_chart,
+    parse_dataset, render_analysis_chart,
 )
 from fastapi_routes.productivity import (
     _enforce_limit, _identity, _plan_tier, _record, _request_timezone,
@@ -187,10 +187,38 @@ def _guardian_model_text(
     return generated, provider
 
 
+_PRESENTATION_REQUEST_RE = re.compile(
+    r"\b(?:power\s*point|pptx|presentation(?:s)?|slide\s*deck|slides?)\b",
+    re.IGNORECASE,
+)
+_PRESENTATION_CREATION_RE = re.compile(
+    r"\b(?:create|make|build|generate|prepare|draft|produce|design|export|turn|convert)\b",
+    re.IGNORECASE,
+)
+
+
+def _infer_presentation_format(body: WorkspaceExecuteInput) -> None:
+    """Infer PPTX only when the caller did not explicitly choose another format."""
+    if "format" in body.model_fields_set or body.format != "word":
+        return
+    explicit_other_deliverable = re.search(
+        r"\b(?:word document|word file|docx|pdf document|pdf report|excel workbook|spreadsheet|csv file)\b",
+        body.prompt,
+        re.IGNORECASE,
+    )
+    if explicit_other_deliverable:
+        return
+    if _PRESENTATION_REQUEST_RE.search(body.prompt) and _PRESENTATION_CREATION_RE.search(body.prompt):
+        body.format = "powerpoint"
+
+
 def _task_for(body: WorkspaceExecuteInput) -> str:
+    _infer_presentation_format(body)
     if body.task != "auto":
         return body.task
     text = body.prompt.lower()
+    if body.format == "powerpoint":
+        return "document"
     if body.dataset is not None or any(word in text for word in ("analyze this data", "analyse this data", "data analysis", "dataset", "spreadsheet analysis")):
         return "analytics"
     if body.image_base64:
@@ -323,6 +351,81 @@ def _multiple_document_payload(
     return normalized, provider
 
 
+def _presentation_payload(
+    body: WorkspaceExecuteInput, fallback_title: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+    """Require validated, structured slide content before creating a PPTX file."""
+    provider: dict[str, Any]
+    title = _safe_title(body, fallback_title)
+    if body.slides is not None:
+        slides = body.slides
+        provider = {"provider": "user_supplied_structured_content", "model": None}
+    else:
+        generated, provider = _guardian_model_text(
+            body.prompt
+            + "\n\nCreate the complete content for a professional PowerPoint slide deck. "
+            + "Return strict JSON only, with exactly these top-level keys: title, slides. "
+            + "slides must be an array of 4 to 20 slide objects. Every slide object must contain "
+            + "a concise title and a bullets array with 2 to 6 concise, useful bullet strings. "
+            + "The first slide may also contain a short subtitle. Use a clear narrative arc: "
+            + "opening, context, key ideas or capabilities, practical examples, responsible use, "
+            + "and conclusion where relevant. Keep one central idea per slide; avoid paragraphs, "
+            + "generic filler, repeated content, and instructions to copy this outline into another "
+            + "tool. Preserve all user-supplied facts exactly. Do not invent statistics, sources, "
+            + "citations, prices, endorsements, capabilities, integrations, or results. "
+            + "If a capability is conditional or its availability is uncertain, describe it as "
+            + "subject to account permissions and current configuration. The result must be "
+            + "ready to render as actual slides, not merely an outline or prose response.",
+            source_id="workspace-powerpoint",
+            source_content=body.prompt,
+            source_kind="document",
+            filename="workspace-powerpoint-brief.txt",
+        )
+        payload = extract_json(generated)
+        slides = payload.get("slides") if isinstance(payload, dict) else None
+        if isinstance(payload, dict) and not body.title:
+            title = str(payload.get("title") or title).strip()[:180] or title
+
+    if not isinstance(slides, list) or not slides or len(slides) > 80:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "code": "POWERPOINT_SLIDE_SCHEMA_INVALID",
+                "message": "The presentation generator did not return a valid structured slide deck. No PowerPoint file was created; retry the request.",
+            },
+        )
+
+    normalized: list[dict[str, Any]] = []
+    for index, item in enumerate(slides):
+        if not isinstance(item, dict):
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "POWERPOINT_SLIDE_INVALID", "message": f"Slide {index + 1} is not a valid slide object. No PowerPoint file was created."},
+            )
+        slide_title = str(item.get("title") or "").strip()[:180]
+        raw_bullets = item.get("bullets")
+        if not slide_title or not isinstance(raw_bullets, list):
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "POWERPOINT_SLIDE_INVALID", "message": f"Slide {index + 1} is missing a title or bullet list. No PowerPoint file was created."},
+            )
+        bullets = [str(value).strip()[:500] for value in raw_bullets if str(value).strip()]
+        if len(bullets) < 1 or len(bullets) > 12:
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "POWERPOINT_SLIDE_BULLETS_INVALID", "message": f"Slide {index + 1} must contain between 1 and 12 usable bullets. No PowerPoint file was created."},
+            )
+        slide = {"title": slide_title, "bullets": bullets}
+        subtitle = str(item.get("subtitle") or "").strip()
+        if subtitle:
+            slide["subtitle"] = subtitle[:250]
+        normalized.append(slide)
+
+    if not title:
+        title = fallback_title
+    return normalized, provider, title[:180]
+
+
 def _safe_title(body: WorkspaceExecuteInput, fallback: str) -> str:
     supplied = str(body.title or "").strip()
     if supplied:
@@ -378,15 +481,32 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
     if task == "image":
         return result
     if task == "document":
+        output_format = str(result.get("format") or "").lower()
+        artifact_type = {
+            "powerpoint": "slide_deck",
+            "spreadsheet": "spreadsheet",
+            "csv": "spreadsheet",
+        }.get(output_format, "document")
+
         documents = result.get("documents")
         if isinstance(documents, list) and len(documents) > 1 and all(_stored_file(item) for item in documents):
-            manifests = [register([item], "document", str(item.get("filename") or "RevelaAI document"), result.get("preview"), item) for item in documents]
-            manifests = [item for item in manifests if item]
+            manifests = []
+            for index, item in enumerate(documents):
+                item_preview = item.get("preview") if isinstance(item.get("preview"), dict) else result.get("preview")
+                item_title = str(
+                    (item_preview or {}).get("title")
+                    or item.get("filename")
+                    or ("RevelaAI document " + str(index + 1))
+                )
+                manifest = register([item], artifact_type, item_title, item_preview, item)
+                if manifest:
+                    manifests.append(manifest)
             if manifests:
                 result["artifact"] = manifests[0]
                 result["documents"] = manifests
                 result["additional_files"] = manifests[1:]
             return result
+
         primary = result.get("artifact")
         records = [primary] if _stored_file(primary) else []
         extras = result.get("additional_files")
@@ -396,7 +516,61 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         if _stored_file(preview_file):
             records.append(preview_file)
         if records:
-            manifest = register(records, "document", str(body.title or (primary or {}).get("filename") or "RevelaAI document"), result.get("preview"), primary if _stored_file(primary) else records[0])
+            preview = result.get("preview") if isinstance(result.get("preview"), dict) else (
+                primary.get("preview") if isinstance(primary, dict) and isinstance(primary.get("preview"), dict) else None
+            )
+
+            if output_format == "markdown" and isinstance(result.get("content"), str):
+                sections = markdown_to_sections(result["content"])
+                preview = {
+                    "type": "document",
+                    "title": str(body.title or (primary or {}).get("filename") or "RevelaAI document"),
+                    "sections": sections,
+                    "compatibility": {"level": "editable", "warnings": []},
+                    "editable_source": {
+                        "kind": "document",
+                        "payload": {
+                            "title": str(body.title or "RevelaAI document"),
+                            "sections": sections,
+                            "document_style": "standard",
+                            "official_metadata": {},
+                        },
+                    },
+                }
+
+            if output_format == "csv" and isinstance(preview, dict):
+                editable = preview.get("editable_source")
+                csv_payload = editable.get("payload") if isinstance(editable, dict) and editable.get("kind") == "csv" else None
+                if isinstance(csv_payload, dict):
+                    sheet = {
+                        "name": "Sheet1",
+                        "headers": csv_payload.get("headers") or [],
+                        "rows": csv_payload.get("rows") or [],
+                    }
+                    spreadsheet_payload = {
+                        "title": str(csv_payload.get("title") or body.title or "RevelaAI data"),
+                        "sheets": [sheet],
+                    }
+                    preview = {
+                        **preview,
+                        "type": "table",
+                        "sheets": [{
+                            "sheet": "Sheet1",
+                            "rows": [sheet["headers"], *sheet["rows"][:30]],
+                        }],
+                        "editable_source": {
+                            "kind": "spreadsheet",
+                            "payload": spreadsheet_payload,
+                        },
+                    }
+
+            manifest = register(
+                records,
+                artifact_type,
+                str(body.title or (primary or {}).get("filename") or "RevelaAI document"),
+                preview,
+                primary if _stored_file(primary) else records[0],
+            )
             if manifest:
                 result["artifact"] = manifest
                 result["format_downloads"] = manifest.get("format_downloads", {})
@@ -404,8 +578,59 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
     if task in {"image_edit", "code", "ui_design"}:
         primary = result.get("artifact")
         if _stored_file(primary):
-            kind = "image" if task == "image_edit" else "other"
-            manifest = register([primary], kind, str(body.title or primary.get("filename") or "RevelaAI file"), primary.get("preview"), primary)
+            if task == "image_edit":
+                kind = "image"
+                preview = dict(primary.get("preview") or {})
+                extension = "." + str(primary.get("filename") or "image.png").rsplit(".", 1)[-1].lower()
+                if extension in {".png", ".jpg", ".jpeg"}:
+                    preview.update({
+                        "type": "image",
+                        "editable_source": {
+                            "kind": "image",
+                            "payload": {
+                                "base_file_id": str(primary.get("file_id") or ""),
+                                "extension": extension,
+                                "width": preview.get("width"),
+                                "height": preview.get("height"),
+                                "transform": {
+                                    "rotation": 0,
+                                    "brightness": 100,
+                                    "contrast": 100,
+                                    "saturation": 100,
+                                    "grayscale": 0,
+                                    "flip_x": False,
+                                    "flip_y": False,
+                                },
+                            },
+                        },
+                        "compatibility": {
+                            "level": "editable",
+                            "warnings": ["This generated image is the preserved source for subsequent non-destructive adjustments."],
+                        },
+                    })
+            else:
+                kind = "code"
+                filename = str(primary.get("filename") or "revelaai-source.txt")
+                extension = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ".txt"
+                if extension not in {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql", ".txt"}:
+                    extension = ".txt"
+                source = str(result.get("source_preview") or "")[:400000]
+                language = str(body.language or extension.lstrip("."))[:24]
+                preview = {
+                    **(primary.get("preview") if isinstance(primary.get("preview"), dict) else {}),
+                    "type": "code",
+                    "language": language,
+                    "source_preview": source[:20000],
+                    "editable_source": {
+                        "kind": "code",
+                        "payload": {"source": source, "extension": extension, "language": language},
+                    },
+                }
+            manifest = register(
+                [primary], kind,
+                str(body.title or primary.get("filename") or "RevelaAI file"),
+                preview, primary,
+            )
             if manifest:
                 result["artifact"] = manifest
         return result
@@ -413,7 +638,30 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         for field, kind in (("workbook", "spreadsheet"), ("chart", "image")):
             item = result.get(field)
             if _stored_file(item):
-                manifest = register([item], kind, str(body.title or item.get("filename") or "RevelaAI analysis"), item.get("preview"), item)
+                preview = item.get("preview") if isinstance(item.get("preview"), dict) else {}
+                if kind == "image":
+                    preview = dict(preview)
+                    extension = "." + str(item.get("filename") or "chart.png").rsplit(".", 1)[-1].lower()
+                    if extension in {".png", ".jpg", ".jpeg"}:
+                        preview.update({
+                            "type": "image",
+                            "editable_source": {
+                                "kind": "image",
+                                "payload": {
+                                    "base_file_id": str(item.get("file_id") or ""),
+                                    "extension": extension,
+                                    "width": preview.get("width"),
+                                    "height": preview.get("height"),
+                                    "transform": {
+                                        "rotation": 0, "brightness": 100,
+                                        "contrast": 100, "saturation": 100,
+                                        "grayscale": 0, "flip_x": False, "flip_y": False,
+                                    },
+                                },
+                            },
+                            "compatibility": {"level": "editable", "warnings": ["Chart image adjustments are non-destructive; chart data remains in the accompanying workbook."]},
+                        })
+                manifest = register([item], kind, str(body.title or item.get("filename") or "RevelaAI analysis"), preview, item)
                 if manifest:
                     result[field] = manifest
         return result
@@ -422,7 +670,7 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         preview_file = result.get("document_preview")
         records = [item for item in (document, preview_file) if _stored_file(item)]
         if records:
-            manifest = register(records, "document", str(body.title or "RevelaAI campaign"), result.get("campaign"), document if _stored_file(document) else records[0])
+            manifest = register(records, "document", str(body.title or "RevelaAI campaign"), result.get("document_source") or result.get("campaign"), document if _stored_file(document) else records[0])
             if manifest:
                 result["document"] = manifest
                 result["document_preview"] = manifest.get("format_downloads", {}).get("PDF")
@@ -565,23 +813,34 @@ def _document_task(body: WorkspaceExecuteInput, user_id: str, request: Request) 
         }
 
     if body.format == "powerpoint":
-        if body.slides is not None:
-            slides = body.slides
-            provider = {"provider": "user_supplied_structured_content", "model": None}
-        else:
-            generated, provider = _guardian_model_text(
-                body.prompt + "\n\nCreate a presentation-ready slide outline in Markdown. Use "
-                "one or two heading levels and no more than six concise bullets per slide.",
-                source_id="workspace-slides", source_content=body.prompt,
-                source_kind="document", filename="workspace-slides.txt",
+        slides, provider, presentation_title = _presentation_payload(body, title)
+        result = create_powerpoint(user_id, {
+            "title": presentation_title,
+            "slides": slides,
+            "images": body.embedded_images,
+        })
+        primary = _download_url(request, result["primary"])
+        preview_file = _download_url(request, result["preview_file"])
+        if not str(primary.get("filename") or "").lower().endswith(".pptx"):
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "POWERPOINT_FILE_VERIFICATION_FAILED", "message": "The presentation renderer did not return a PPTX file. No completed presentation was reported."},
             )
-            slides = markdown_to_slides(generated, title)
-        result = create_powerpoint(user_id, {"title": title, "slides": slides, "images": body.embedded_images})
-        return {"task": "document", "format": "powerpoint",
-                "artifact": _download_url(request, result["primary"]),
-                "preview_file": _download_url(request, result["preview_file"]),
-                "preview": result.get("preview"), "provider": provider,
-                "verification": {"file_created": True, "source_executed": False}}
+        return {
+            "task": "document",
+            "format": "powerpoint",
+            "artifact": primary,
+            "preview_file": preview_file,
+            "preview": result.get("preview"),
+            "provider": provider,
+            "verification": {
+                "file_created": True,
+                "artifact_format": "pptx",
+                "slide_count": len(slides),
+                "pdf_preview_created": bool(preview_file.get("download_url")),
+                "source_executed": False,
+            },
+        }
 
     if body.format in {"spreadsheet", "csv"}:
         if body.dataset is not None:
@@ -785,6 +1044,7 @@ def _promotion_task(body: WorkspaceExecuteInput, user_id: str, request: Request)
         "task": "promotion", "campaign": campaign,
         "document": _download_url(request, doc["primary"]),
         "document_preview": _download_url(request, doc["preview_file"]),
+        "document_source": doc.get("preview"),
         "poster": poster, "provider": provider,
         "verification": {"required_copy_fields_present": True, "unsupported_factual_claims_prohibited": True},
     }
@@ -883,6 +1143,7 @@ def execute_workspace(body: WorkspaceExecuteInput, request: Request):
     entitlement = _entitlement(request)
     tier = _plan_tier(entitlement)
     _enforce_limit(user_id, "workspace_execute", tier, _request_timezone(request))
+    _infer_presentation_format(body)
     task = _task_for(body)
     safety_payload = {
         "task": task, "prompt": body.prompt[:12000], "format": body.format,

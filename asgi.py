@@ -118,23 +118,6 @@ app = FastAPI(
     openapi_url="/openapi.json",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=list(CORS_ORIGINS),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=[
-        "Content-Type",
-        "Authorization",
-        "X-Revela-License",
-        "userId",
-        "X-User-ID",
-        "X-Session-ID",
-        "X-Request-ID",
-    ],
-)
-
-
 @app.middleware("http")
 async def asgi_security_and_throttle(request: Request, call_next):
     """Apply request IDs, size guards, baseline headers and the reversible SCI cooldown."""

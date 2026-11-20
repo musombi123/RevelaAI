@@ -226,19 +226,31 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
         identity_reply = get_identity_answer(message, interaction.get("hub", "auto"))
         self_description_reply = get_self_description_answer(message)
         direct_reply = identity_reply or self_description_reply
-        result = ({
-            "response": direct_reply, "confidence": "high",
-            "intent": "identity" if identity_reply else "self_description",
-            "domain": interaction.get("hub", "auto"),
-            "provider": "revelaai-hub-identity" if identity_reply else "revelaai-manifest",
-            "model": "hub-identity-policy" if identity_reply else "agi-manifest-policy",
-        } if direct_reply else process_message(
-            message=message, context=prepared_context, intent=intent,
-            session_id=session_id, user_id=user_id,
-            allow_genesis_tools=allow_genesis_tools,
-            allow_automation_tools=allow_automation_tools,
-            authorization=headers.get("authorization", ""),
-        ))
+        if direct_reply:
+            result = {
+                "response": direct_reply, "confidence": "high",
+                "intent": "identity" if identity_reply else "self_description",
+                "domain": interaction.get("hub", "auto"),
+                "provider": "revelaai-hub-identity" if identity_reply else "revelaai-manifest",
+                "model": "hub-identity-policy" if identity_reply else "agi-manifest-policy",
+            }
+        else:
+            legend_result = None
+            # Verified Legend procedures get first refusal for ordinary text requests.
+            # Action/image requests stay in the existing capability/action pipeline.
+            if intent not in {"image_generation", "image", "visual_generation"}:
+                try:
+                    from ai.legend_bridge import generate_verified
+                    legend_result = generate_verified(message)
+                except Exception:
+                    logger.debug("Legend bridge unavailable; continuing to teacher pipeline", exc_info=True)
+            result = legend_result or process_message(
+                message=message, context=prepared_context, intent=intent,
+                session_id=session_id, user_id=user_id,
+                allow_genesis_tools=allow_genesis_tools,
+                allow_automation_tools=allow_automation_tools,
+                authorization=headers.get("authorization", ""),
+            )
         if result.get("action_required"):
             return JSONResponse({
                 "status": "success",
@@ -253,6 +265,19 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                 },
             })
         reply = str(result.get("response") or "").strip()
+        legend_learning = None
+        if (
+            reply and not result.get("error")
+            and str(result.get("provider") or "").lower() in {"gemini", "google", "google-ai", "googleai"}
+            and intent not in {"image_generation", "image", "visual_generation"}
+        ):
+            try:
+                from ai.legend_bridge import learn_from_gemini
+                legend_learning = learn_from_gemini(message, reply, modality="text")
+                if legend_learning:
+                    logger.info("Legend Gemini method capture outcome | status=%s", legend_learning.get("status"))
+            except Exception:
+                logger.info("Legend learning skipped; fallback response preserved", exc_info=True)
         if reply and not result.get("error"):
             hub = str(interaction.get("hub") or result.get("domain") or "general")
             if interaction.get("hubRequested") == "auto" and hub != "auto" and not reply.startswith("[Auto →"):
@@ -282,6 +307,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                     "operator_tool": result.get("operator_tool"),
                     "tool_execution": result.get("tool_execution"),
                     "context_processing": result.get("context_processing") or guardian_telemetry,
+                    "legend_learning": legend_learning,
                 },
             })
         logger.warning("Provider pipeline returned no usable answer")

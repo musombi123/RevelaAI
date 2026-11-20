@@ -530,38 +530,62 @@ def create_word_document(owner_id: str, payload: dict[str, Any]) -> dict[str, An
     elif title:
         document.add_heading(title, 0)
 
+    def _add_docx_table(table_data: dict[str, Any]) -> None:
+        headers = table_data.get("headers") or []
+        rows = table_data.get("rows") or []
+        if headers and len(headers) <= 20 and len(rows) <= 500:
+            table = document.add_table(rows=1, cols=len(headers))
+            table.style = "Light Shading Accent 1"
+            for i, header in enumerate(headers):
+                table.rows[0].cells[i].text = str(header)[:200]
+            for row in rows:
+                cells = table.add_row().cells
+                for i, value in enumerate(row[:len(headers)]):
+                    cells[i].text = str(value)[:1000]
+
     for section_index, block in enumerate(blocks):
         if not isinstance(block, dict):
             continue
         heading = str(block.get("heading") or "").strip()
         if heading:
             document.add_heading(heading[:180], level=max(1, min(3, int(block.get("level", 1) or 1))))
-        paragraphs = (block.get("paragraphs") or [])[:40]
-        for paragraph_index, paragraph_text in enumerate(paragraphs):
-            paragraph = document.add_paragraph(str(paragraph_text)[:12000])
-            paragraph.paragraph_format.space_after = Pt(7)
-            for item in images:
-                if item["placement"] == "inline" and item["section_index"] == section_index and item["paragraph_index"] == paragraph_index:
-                    image_paragraph = document.add_paragraph()
-                    shape = image_paragraph.add_run().add_picture(io.BytesIO(item["content"]), width=Inches(item["width_inches"]))
-                    shape._inline.docPr.set("descr", item["alt_text"])
+
+        ordered = block.get("blocks")
+        if isinstance(ordered, list):
+            paragraph_index = 0
+            for content_block in ordered[:200]:
+                if not isinstance(content_block, dict):
+                    continue
+                if content_block.get("type") == "paragraph":
+                    paragraph_text = str(content_block.get("text") or "")[:12000]
+                    paragraph = document.add_paragraph(paragraph_text)
+                    paragraph.paragraph_format.space_after = Pt(7)
+                    for image_item in images:
+                        if image_item["placement"] == "inline" and image_item["section_index"] == section_index and image_item["paragraph_index"] == paragraph_index:
+                            image_paragraph = document.add_paragraph()
+                            shape = image_paragraph.add_run().add_picture(io.BytesIO(image_item["content"]), width=Inches(image_item["width_inches"]))
+                            shape._inline.docPr.set("descr", image_item["alt_text"])
+                    paragraph_index += 1
+                elif content_block.get("type") == "table":
+                    _add_docx_table(content_block)
+        else:
+            paragraphs = (block.get("paragraphs") or [])[:40]
+            for paragraph_index, paragraph_text in enumerate(paragraphs):
+                paragraph = document.add_paragraph(str(paragraph_text)[:12000])
+                paragraph.paragraph_format.space_after = Pt(7)
+                for item in images:
+                    if item["placement"] == "inline" and item["section_index"] == section_index and item["paragraph_index"] == paragraph_index:
+                        image_paragraph = document.add_paragraph()
+                        shape = image_paragraph.add_run().add_picture(io.BytesIO(item["content"]), width=Inches(item["width_inches"]))
+                        shape._inline.docPr.set("descr", item["alt_text"])
+            for table_data in (block.get("tables") or [])[:4]:
+                _add_docx_table(table_data)
+
         for item in images:
             if item["placement"] == "inline" and item["section_index"] == section_index and item["paragraph_index"] < 0:
                 image_paragraph = document.add_paragraph()
                 shape = image_paragraph.add_run().add_picture(io.BytesIO(item["content"]), width=Inches(item["width_inches"]))
                 shape._inline.docPr.set("descr", item["alt_text"])
-        for table_data in (block.get("tables") or [])[:4]:
-            headers = table_data.get("headers") or []
-            rows = table_data.get("rows") or []
-            if headers and len(headers) <= 20 and len(rows) <= 500:
-                table = document.add_table(rows=1, cols=len(headers))
-                table.style = "Light Shading Accent 1"
-                for i, header in enumerate(headers):
-                    table.rows[0].cells[i].text = str(header)[:200]
-                for row in rows:
-                    cells = table.add_row().cells
-                    for i, value in enumerate(row[:len(headers)]):
-                        cells[i].text = str(value)[:1000]
     if official:
         _add_official_closing_to_docx(document, metadata)
 

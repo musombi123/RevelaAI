@@ -33,6 +33,15 @@ services:
       # Model-provider secret remains server-side; the API base URL has a safe source default.
       - key: GEMINI_API_KEY
         sync: false
+      # Legend verified-first routing. Set the deployed Legend child URL and its child API credentials.
+      - key: LEGEND_API_BASE
+        sync: false
+      - key: LEGEND_CHILD_ID
+        value: "revelaai"
+      - key: LEGEND_API_KEY
+        sync: false
+      - key: LEGEND_LEARNING_ENABLED
+        value: "true"
       # Pollinations is the existing image provider. Its secret key stays on the server.
       - key: POLLINATIONS_API_KEY
         sync: false
