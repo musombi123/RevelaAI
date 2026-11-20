@@ -502,6 +502,7 @@ def _ai_sync(
                 allow_genesis_tools=allow_genesis_tools,
                 allow_automation_tools=allow_automation_tools,
                 authorization=authorization,
+                request_id=request_id,
             )
 
         if not isinstance(ai_result, dict):
