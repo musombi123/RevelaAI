@@ -9,6 +9,7 @@ import ast
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -136,6 +137,116 @@ def _authenticate(request: Request, resolver: Callable[[Request], tuple[Any, Any
         return None, error
     return principal, None
 
+
+def run_safe_local_command(root: Path, command: str) -> dict[str, Any]:
+    """Run a tiny read-only project command language; never invokes a shell."""
+    raw = str(command or "").strip()
+    if not raw or len(raw) > 1000:
+        raise ValueError("Enter a local workspace command up to 1,000 characters.")
+    try:
+        parts = shlex.split(raw, posix=os.name != "nt")
+    except ValueError as exc:
+        raise ValueError("The command contains invalid quoting.") from exc
+    if not parts:
+        raise ValueError("Enter a local workspace command.")
+    name, args = parts[0].lower(), parts[1:]
+    if name == "help":
+        return {
+            "command": "help",
+            "output": (
+                "Supported safe commands:\\n"
+                "pwd\\n"
+                "ls [relative-path]\\n"
+                "find [relative-path]\\n"
+                "cat <relative-file>\\n"
+                "grep <text> <relative-file>\\n"
+                "validate <relative-file>\\n"
+                "No shell, process launch, package install or arbitrary command execution is available."
+            ),
+            "executed": False,
+        }
+    if name == "pwd" and not args:
+        return {"command": name, "output": str(root.resolve()), "executed": False}
+    if name == "ls" and len(args) <= 1:
+        folder = _safe_relative(root, args[0], allow_root=True) if args else root.resolve()
+        if not folder.is_dir():
+            raise ValueError("ls expects a directory inside the selected project.")
+        entries = []
+        for item in sorted(folder.iterdir(), key=lambda value: (not value.is_dir(), value.name.casefold()))[:200]:
+            if item.name.startswith(".") or item.is_symlink():
+                continue
+            label = item.name + ("/" if item.is_dir() else "")
+            entries.append(label)
+        return {"command": name, "output": "\\n".join(entries) or "(empty directory)", "executed": False}
+    if name == "find" and len(args) <= 1:
+        folder = _safe_relative(root, args[0], allow_root=True) if args else root.resolve()
+        if not folder.is_dir():
+            raise ValueError("find expects a directory inside the selected project.")
+        entries = []
+        for current, directories, filenames in os.walk(folder, followlinks=False):
+            base = Path(current)
+            directories[:] = [d for d in directories if d not in SKIP_DIRS and not d.startswith(".") and not (base / d).is_symlink()]
+            for filename in filenames:
+                path = base / filename
+                if path.is_symlink() or not _text_file(path):
+                    continue
+                entries.append(path.relative_to(root).as_posix())
+                if len(entries) >= 250:
+                    break
+            if len(entries) >= 250:
+                break
+        return {"command": name, "output": "\\n".join(entries) or "(no indexed text files)", "executed": False}
+    if name == "cat" and len(args) == 1:
+        path = _safe_relative(root, args[0])
+        if not path.is_file() or not _text_file(path):
+            raise ValueError("cat accepts one indexed UTF-8 text file.")
+        return {"command": name, "output": _read_text(path, 64 * 1024), "executed": False}
+    if name == "grep" and len(args) == 2:
+        needle, raw_path = args
+        if not needle or len(needle) > 120:
+            raise ValueError("grep text must be between 1 and 120 characters.")
+        path = _safe_relative(root, raw_path)
+        if not path.is_file() or not _text_file(path):
+            raise ValueError("grep accepts one indexed UTF-8 text file.")
+        content = _read_text(path, 256 * 1024)
+        matches = [f"{index}:{line[:500]}" for index, line in enumerate(content.splitlines(), 1) if needle.casefold() in line.casefold()]
+        return {"command": name, "output": "\\n".join(matches[:100]) or "(no matches)", "executed": False}
+    if name == "validate" and len(args) == 1:
+        path = _safe_relative(root, args[0])
+        if not path.is_file() or not _text_file(path):
+            raise ValueError("validate accepts one indexed UTF-8 text file.")
+        source = _read_text(path, MAX_FILE_BYTES)
+        ext = path.suffix.lower()
+        if ext == ".py":
+            ast.parse(source)
+            check = "python_ast"
+        elif ext == ".json":
+            json.loads(source)
+            check = "json_parser"
+        elif ext in {".html", ".htm"}:
+            parser = HTMLParser(convert_charrefs=True)
+            parser.feed(source)
+            parser.close()
+            check = "html_parser"
+        elif ext in {".js", ".mjs", ".cjs"}:
+            node = shutil.which("node")
+            if not node:
+                return {"command": name, "output": "Node.js is not installed on this local device. No code was executed.", "status": "unavailable", "executed": False}
+            with tempfile.TemporaryDirectory(prefix="revelaai-terminal-check-") as tmp:
+                source_path = Path(tmp) / "source.mjs"
+                source_path.write_text(source, encoding="utf-8")
+                completed = subprocess.run(
+                    [node, "--check", str(source_path)],
+                    capture_output=True, text=True, timeout=5, shell=False, cwd=tmp,
+                    env={"PATH": os.environ.get("PATH", ""), "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")},
+                )
+            if completed.returncode:
+                return {"command": name, "output": (completed.stderr or completed.stdout)[:4000], "status": "invalid", "executed": False}
+            check = "node_syntax"
+        else:
+            return {"command": name, "output": f"No static validator is registered for {ext or 'this file type'}.", "status": "unavailable", "executed": False}
+        return {"command": name, "output": f"Static validation passed ({check}). Source was not executed.", "status": "valid", "executed": False}
+    raise ValueError("Unsupported command. Type 'help' to see the safe local workspace commands.")
 
 def create_local_workspace_router(
     workspace_state: dict[str, Path],
@@ -281,6 +392,22 @@ def create_local_workspace_router(
         except (OSError, ValueError) as exc:
             return JSONResponse({"status": "error", "code": "local_write_failed", "message": str(exc)[:240]}, status_code=400)
         return {"status": "success", "path": path.relative_to(root).as_posix(), "bytes_written": len(content.encode("utf-8")), "executed": False}
+
+
+    @router.post("/terminal")
+    async def terminal(request: Request):
+        _principal, error = _authenticate(request, auth_resolver)
+        if error:
+            return error
+        body = await request.json()
+        try:
+            result = run_safe_local_command(_root(), (body or {}).get("command"))
+        except (OSError, ValueError, SyntaxError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
+            return JSONResponse(
+                {"status": "error", "code": "local_terminal_command_failed", "message": str(exc)[:400]},
+                status_code=400,
+            )
+        return {"status": "success", "runtime": "local-device", **result}
 
     @router.post("/validate")
     async def validate_source(request: Request):
