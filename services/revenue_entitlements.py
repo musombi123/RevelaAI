@@ -117,7 +117,7 @@ def check_entitlement(
             if last_status in _TRANSIENT_HTTP_STATUSES and attempt < max_attempts:
                 retry_after = 0.0
                 try:
-                    retry_after = float(response.headers.get("Retry-After", 0) or 0)
+                    retry_after = float(getattr(response, "headers", {}).get("Retry-After", 0) or 0)
                 except (TypeError, ValueError):
                     retry_after = 0.0
                 delay = min(1.5, max(backoff * (2 ** (attempt - 1)), retry_after))
