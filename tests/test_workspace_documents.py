@@ -290,3 +290,70 @@ def test_plain_text_export_creates_a_real_txt_file_without_markdown(monkeypatch)
     assert result["verification"]["file_created"] is True
     assert "Do not use Markdown" in captured["prompt"]
     assert captured["content"].startswith("RevelaAI Guide")
+
+
+
+@pytest.mark.parametrize(
+    ("output_format", "expected_extension", "expected_mime"),
+    [
+        ("png", ".png", "image/png"),
+        ("jpg", ".jpg", "image/jpeg"),
+        ("pdf", ".pdf", "application/pdf"),
+        ("svg", ".svg", "image/svg+xml"),
+    ],
+)
+def test_image_edit_creates_the_requested_export_and_png_preview(
+    monkeypatch, output_format, expected_extension, expected_mime
+):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from PIL import Image
+
+    png = BytesIO()
+    Image.new("RGBA", (24, 12), (40, 100, 180, 255)).save(png, format="PNG")
+    created = []
+
+    monkeypatch.setattr(workspace, "_image_entitlement", lambda _request: None)
+    monkeypatch.setattr(workspace, "_plan_tier", lambda _entitlement: "free")
+    monkeypatch.setattr(workspace, "_enforce_limit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(workspace, "_record", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        workspace,
+        "edit_image",
+        lambda *_args: (png.getvalue(), 24, 12),
+    )
+
+    def write_artifact(_owner, data, filename, mime_type, **_kwargs):
+        record = {
+            "filename": filename,
+            "mime_type": mime_type,
+            "download_url": "/api/productivity/files/" + str(len(created) + 1),
+            "file_id": (str(len(created) + 1) * 32)[:32],
+            "bytes": data,
+        }
+        created.append(record)
+        return record
+
+    monkeypatch.setattr(workspace, "_write_artifact", write_artifact)
+    body = workspace.WorkspaceExecuteInput(
+        task="image_edit",
+        prompt="Edit the attached image and export it.",
+        image_base64="unused-test-payload",
+        operations=[{"type": "rotate", "degrees": 90}],
+        image_options={"output_format": output_format},
+    )
+    result = workspace._image_edit_task(
+        body,
+        "image-user",
+        SimpleNamespace(base_url="https://revelaai.example.test/"),
+    )
+
+    assert result["artifact"]["filename"].endswith(expected_extension)
+    assert result["artifact"]["mime_type"] == expected_mime
+    assert result["image"]["format"] == output_format
+    assert result["verification"]["file_created"] is True
+    if output_format == "png":
+        assert result["additional_files"] == []
+    else:
+        assert result["additional_files"][0]["filename"].endswith(".png")
+        assert result["additional_files"][0]["mime_type"] == "image/png"
