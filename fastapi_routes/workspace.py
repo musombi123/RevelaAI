@@ -201,6 +201,13 @@ def _infer_presentation_format(body: WorkspaceExecuteInput) -> None:
     """Infer PPTX only when the caller did not explicitly choose another format."""
     if "format" in body.model_fields_set or body.format != "word":
         return
+    explicit_other_deliverable = re.search(
+        r"\\b(?:word document|word file|docx|pdf document|pdf report|excel workbook|spreadsheet|csv file)\\b",
+        body.prompt,
+        re.IGNORECASE,
+    )
+    if explicit_other_deliverable:
+        return
     if _PRESENTATION_REQUEST_RE.search(body.prompt) and _PRESENTATION_CREATION_RE.search(body.prompt):
         body.format = "powerpoint"
 
@@ -210,6 +217,8 @@ def _task_for(body: WorkspaceExecuteInput) -> str:
     if body.task != "auto":
         return body.task
     text = body.prompt.lower()
+    if body.format == "powerpoint":
+        return "document"
     if body.dataset is not None or any(word in text for word in ("analyze this data", "analyse this data", "data analysis", "dataset", "spreadsheet analysis")):
         return "analytics"
     if body.image_base64:
