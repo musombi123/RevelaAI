@@ -663,6 +663,9 @@ def export_artifact_format(
                 "slides": payload.get("slides") or [],
             })
             record = result.get("primary")
+        elif kind == "image" and requested in {"PNG", "JPG", "JPEG", "PDF"}:
+            image = _render_uploaded_raster(owner_id, manifest, payload)
+            record = _raster_output_record(owner_id, image, title, requested)
         elif kind == "code" and requested in {"TXT", "JS", "JSX", "TS", "TSX", "PY", "HTML", "CSS", "JSON", "SQL"}:
             extension = str(payload.get("extension") or ".txt").lower()
             if requested not in {"TXT", extension.lstrip(".").upper()}:
