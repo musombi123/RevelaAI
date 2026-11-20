@@ -21,6 +21,7 @@ from services.artifact_service import (
     get_artifact,
     move_artifact_history,
     register_artifact_version,
+    attach_artifact_export,
     set_artifact_edit_state,
     store_artifact_edit_proposal,
 )
@@ -28,6 +29,7 @@ from services.productivity_service import (
     _safe_name,
     _write_artifact,
     create_csv,
+    create_pdf_document,
     create_powerpoint,
     create_spreadsheet,
     create_word_document,
@@ -237,7 +239,14 @@ def propose_artifact_edit(
     }
 
 
-def _render_new_version(owner_id: str, artifact_id: str, kind: str, source: dict[str, Any]) -> dict[str, Any]:
+def _render_new_version(
+    owner_id: str,
+    artifact_id: str,
+    kind: str,
+    source: dict[str, Any],
+    *,
+    allow_user_editing: bool = False,
+) -> dict[str, Any]:
     manifest = _load_manifest(owner_id, artifact_id)
     title = str(manifest.get("title") or "RevelaAI artifact")[:180]
     preview_source = manifest.get("preview") if isinstance(manifest.get("preview"), dict) else {}
@@ -312,11 +321,31 @@ def _render_new_version(owner_id: str, artifact_id: str, kind: str, source: dict
         records = [result]
         primary_file_id = str(result.get("file_id") or "")
         new_preview = dict(result.get("preview") or {})
+    elif kind == "code":
+        import mimetypes
+        extension = str(source.get("extension") or ".txt").lower()
+        if extension not in {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql", ".txt"}:
+            raise ArtifactEditError("CODE_EXTENSION_UNSUPPORTED", "This source-code extension is not supported by the native editor.", 422)
+        code = str(source.get("source") or "")
+        if len(code.encode("utf-8")) > 400_000:
+            raise ArtifactEditError("CODE_SOURCE_TOO_LARGE", "Code files are limited to 400 KB in the native editor.", 413)
+        mime = mimetypes.guess_type("source" + extension)[0] or "text/plain"
+        file_name = _safe_name(title, extension)
+        editable = {"kind": "code", "payload": {"source": code, "extension": extension, "language": extension.lstrip(".")}}
+        record = _write_artifact(
+            owner_id, code.encode("utf-8"), file_name, mime,
+            preview={"type": "code", "source_preview": code[:20_000], "editable_source": editable},
+            retention_seconds=86400,
+        )
+        records = [record]
+        primary_file_id = str(record.get("file_id") or "")
+        new_preview = {"type": "code", "source_preview": code[:20_000], "editable_source": editable}
     else:
         raise ArtifactEditError("ARTIFACT_TYPE_NOT_EDITABLE", "This artifact format is not supported by the in-app editing engine yet. Your saved download is unchanged.", 409)
 
     return register_artifact_version(
-        owner_id, artifact_id, records, preview=new_preview, primary_file_id=primary_file_id,
+        owner_id, artifact_id, records, preview=new_preview,
+        primary_file_id=primary_file_id, allow_user_editing=allow_user_editing,
     )
 
 
@@ -368,3 +397,135 @@ def transition_artifact_editor(owner_id: str, artifact_id: str, action: str, mod
         manifest = _load_manifest(owner_id, artifact_id)
         return set_artifact_edit_state(owner_id, artifact_id, str(manifest.get("edit_state") or "idle"), mode=mode)
     raise ArtifactEditError("EDIT_ACTION_INVALID", "Unsupported artifact editing action.")
+
+
+def save_native_artifact_source(
+    owner_id: str,
+    artifact_id: str,
+    source: dict[str, Any],
+    *,
+    expected_version: int,
+) -> dict[str, Any]:
+    """Save native editor content as a new immutable version with optimistic locking."""
+    manifest = _load_manifest(owner_id, artifact_id)
+    current_version = int(manifest.get("version") or 1)
+    if current_version != int(expected_version):
+        raise ArtifactEditError("ARTIFACT_VERSION_CONFLICT", "This file was changed in another session. Reload the latest version before saving.", 409)
+    if manifest.get("edit_state") != "user_editing":
+        raise ArtifactEditError("STUDIO_SESSION_REQUIRED", "Open this artifact in RevelaAI Studio before saving editor changes.", 409)
+    if not isinstance(source, dict) or not isinstance(source.get("payload"), dict):
+        raise ArtifactEditError("ARTIFACT_SOURCE_INVALID", "The editor did not provide a valid structured source.", 422)
+    preview = manifest.get("preview") if isinstance(manifest.get("preview"), dict) else {}
+    stored = preview.get("editable_source") if isinstance(preview.get("editable_source"), dict) else {}
+    kind = str(stored.get("kind") or "")
+    incoming_kind = str(source.get("kind") or kind)
+    if not kind or incoming_kind != kind:
+        raise ArtifactEditError("ARTIFACT_SOURCE_MISMATCH", "The editor source type does not match this artifact.", 409)
+    if preview.get("images_embedded") and kind in {"document", "slide_deck"}:
+        raise ArtifactEditError(
+            "EMBEDDED_ASSET_EDIT_UNSUPPORTED",
+            "This imported Office file contains embedded images. The original is preserved; saving a text-only conversion could remove those images, so editing is disabled for this file.",
+            409,
+        )
+    payload = source["payload"]
+    try:
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
+    except (TypeError, ValueError) as exc:
+        raise ArtifactEditError("ARTIFACT_SOURCE_INVALID", "The editor source could not be serialized.", 422) from exc
+    if len(encoded.encode("utf-8")) > 400_000:
+        raise ArtifactEditError("ARTIFACT_SOURCE_TOO_LARGE", "Editable content is limited to 400 KB.", 413)
+    try:
+        return _render_new_version(owner_id, artifact_id, kind, payload, allow_user_editing=True)
+    except ArtifactEditError:
+        raise
+    except (ValueError, PermissionError, RuntimeError) as exc:
+        raise ArtifactEditError("ARTIFACT_SAVE_FAILED", str(exc)[:400], 422) from exc
+
+
+def export_artifact_format(
+    owner_id: str,
+    artifact_id: str,
+    format_name: str,
+    *,
+    expected_version: int,
+) -> tuple[dict[str, Any], str]:
+    """Create a user-requested format from the saved editable source; no export is automatic."""
+    manifest = _load_manifest(owner_id, artifact_id)
+    version = int(manifest.get("version") or 1)
+    if version != int(expected_version):
+        raise ArtifactEditError("ARTIFACT_VERSION_CONFLICT", "The artifact changed before export. Refresh and try again.", 409)
+    preview = manifest.get("preview") if isinstance(manifest.get("preview"), dict) else {}
+    editable = preview.get("editable_source") if isinstance(preview.get("editable_source"), dict) else {}
+    kind = str(editable.get("kind") or "")
+    payload = editable.get("payload") if isinstance(editable.get("payload"), dict) else None
+    if not kind or payload is None:
+        raise ArtifactEditError("ARTIFACT_NOT_EXPORTABLE", "This file does not have a structured source for format conversion. Its original download remains available.", 409)
+    requested = str(format_name or "").strip().upper()
+    title = str(manifest.get("title") or "RevelaAI artifact")[:180]
+    record = None
+
+    try:
+        if kind == "document" and requested == "DOCX":
+            result = create_word_document(owner_id, {
+                "title": str(payload.get("title") or title),
+                "sections": payload.get("sections") or [],
+                "document_style": payload.get("document_style") or "standard",
+                "official_metadata": payload.get("official_metadata") or {},
+            })
+            record = result.get("primary")
+        elif kind == "document" and requested == "PDF":
+            record = create_pdf_document(owner_id, {
+                "title": str(payload.get("title") or title),
+                "sections": payload.get("sections") or [],
+                "document_style": payload.get("document_style") or "standard",
+                "official_metadata": payload.get("official_metadata") or {},
+            })
+        elif kind == "spreadsheet" and requested == "XLSX":
+            record = create_spreadsheet(owner_id, {
+                "title": str(payload.get("title") or title),
+                "sheets": payload.get("sheets") or [],
+            })
+        elif kind == "spreadsheet" and requested == "CSV":
+            sheets = payload.get("sheets") or []
+            if not sheets:
+                raise ValueError("The workbook has no worksheet to export.")
+            first = sheets[0]
+            record = create_csv(owner_id, {
+                "title": str(payload.get("title") or title),
+                "headers": first.get("headers") or [],
+                "rows": first.get("rows") or [],
+            })
+        elif kind == "slide_deck" and requested == "PPTX":
+            result = create_powerpoint(owner_id, {
+                "title": str(payload.get("title") or title),
+                "slides": payload.get("slides") or [],
+            })
+            record = result.get("primary")
+        elif kind == "code" and requested in {"TXT", "JS", "JSX", "TS", "TSX", "PY", "HTML", "CSS", "JSON", "SQL"}:
+            extension = str(payload.get("extension") or ".txt").lower()
+            if requested not in {"TXT", extension.lstrip(".").upper()}:
+                raise ValueError("Choose the original source-code format or TXT.")
+            import mimetypes
+            code = str(payload.get("source") or "")
+            record = _write_artifact(
+                owner_id, code.encode("utf-8"), _safe_name(title, extension),
+                mimetypes.guess_type("source" + extension)[0] or "text/plain",
+                preview={"type": "code", "source_preview": code[:20_000]},
+                retention_seconds=86400,
+            )
+        else:
+            raise ArtifactEditError("EXPORT_FORMAT_UNSUPPORTED", f"{requested or 'That'} export format is not supported for this artifact type.", 422)
+
+        if not isinstance(record, dict) or not record.get("file_id"):
+            raise ValueError("The export renderer did not create a file.")
+        updated = attach_artifact_export(
+            owner_id, artifact_id, record, expected_version=version,
+        )
+        selected = next((url for fmt, url in (updated.get("format_downloads") or {}).items() if fmt == requested), "")
+        if not selected:
+            raise ValueError("The requested export was saved but its download link could not be created.")
+        return updated, selected
+    except ArtifactEditError:
+        raise
+    except (ValueError, PermissionError, RuntimeError) as exc:
+        raise ArtifactEditError("ARTIFACT_EXPORT_FAILED", str(exc)[:400], 422) from exc
