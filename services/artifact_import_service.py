@@ -72,6 +72,9 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
     else:
         native_warnings = []
     for paragraph in document.paragraphs[:2_000]:
+        if len(str(paragraph.text or "")) > 12_000:
+            native_editable = False
+            native_warnings.append("A paragraph exceeds the 12,000-character native editor limit. The original is preserved in read-only mode.")
         value = _bounded_text(paragraph.text, 12_000)
         if not value.strip():
             continue
@@ -91,6 +94,9 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
             current["paragraphs"].append(value)
     if current["heading"] or current["paragraphs"]:
         sections.append(current)
+    if len(sections) >= 80:
+        native_editable = False
+        native_warnings.append("The document exceeds the 80-section native editor limit. The original is preserved in read-only mode.")
     if not sections:
         sections = [{"heading": "", "level": 1, "paragraphs": [], "tables": []}]
 
@@ -106,6 +112,9 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
             paragraph.text.strip()
             for region in (section.header, section.footer, section.first_page_header, section.first_page_footer, section.even_page_header, section.even_page_footer)
             for paragraph in region.paragraphs
+        ) or any(
+            region.inline_shapes
+            for region in (section.header, section.footer, section.first_page_header, section.first_page_footer, section.even_page_header, section.even_page_footer)
         ):
             native_editable = False
             native_warnings.append("Header or footer content is not represented in the native document editor. The original is preserved in read-only mode.")
@@ -115,9 +124,11 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
             native_warnings.append("Header or footer tables are not represented in the native document editor. The original is preserved in read-only mode.")
             break
     for table in document.tables[:80]:
-        if len(table.rows) > 500 or any(len(row.cells) > 20 for row in table.rows[:500]):
+        if len(table.rows) > 500 or any(len(row.cells) > 20 for row in table.rows[:500]) or any(
+            len(cell.text or "") > 1_000 for row in table.rows[:500] for cell in row.cells[:20]
+        ):
             native_editable = False
-            native_warnings.append("A table exceeds the native editor's 500-row or 20-column limit. The original is preserved in read-only mode.")
+            native_warnings.append("A table exceeds the native editor's 500-row, 20-column or 1,000-character-cell limit. The original is preserved in read-only mode.")
         rows = []
         for row in table.rows[:500]:
             rows.append([_bounded_text(cell.text, 1_000) for cell in row.cells[:20]])
