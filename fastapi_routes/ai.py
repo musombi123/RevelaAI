@@ -11,12 +11,13 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Mapping
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.responses import Response
 from starlette.concurrency import run_in_threadpool
@@ -68,6 +69,59 @@ def _error(code: str, message: str, status_code: int, request_id: str | None = N
     if isinstance(body, dict) and request_id:
         body["request_id"] = request_id
     return JSONResponse(body, status_code=status_code)
+
+
+def _metered_image_response(
+    message: str,
+    image_options: dict[str, Any],
+    session_id: str,
+    session: dict[str, Any],
+    request_id: str,
+    base_url: str,
+    *,
+    user_id: str | None,
+    headers: Mapping[str, str],
+    entitlement: dict[str, Any],
+):
+    """Apply the shared per-user daily image quota to the native chat image path."""
+    if not user_id:
+        return _error("PREMIUM_LOGIN_REQUIRED", "Sign in to generate images.", 401, request_id)
+
+    from fastapi_routes.productivity import (
+        _enforce_limit, _plan_tier, _record, _request_timezone,
+    )
+
+    quota_request = SimpleNamespace(headers=headers)
+    timezone_name = _request_timezone(quota_request)
+    started = time.monotonic()
+    try:
+        _enforce_limit(
+            user_id, "image_generation", _plan_tier(entitlement), timezone_name
+        )
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        return _error(
+            str(detail.get("code") or "IMAGE_QUOTA_UNAVAILABLE"),
+            str(detail.get("message") or "The image allowance could not be verified."),
+            exc.status_code,
+            request_id,
+        )
+
+    response = _image_response(
+        message, image_options, session_id, session, request_id, base_url
+    )
+    if getattr(response, "status_code", 500) == 200:
+        try:
+            _record(
+                user_id, "image_generation",
+                str(next((v for k, v in headers.items() if str(k).casefold() == "x-country"), "GLOBAL")),
+                started, True,
+            )
+        except Exception:
+            # Preserve a successfully generated image response; log metering
+            # failure so the operator can repair the usage store.
+            logger.exception("Image generation succeeded but usage metering failed")
+    return response
 
 
 def _session_id(
@@ -402,15 +456,16 @@ def _ai_sync(
             # Generation costs provider credits. Entitlements are checked against
             # RevelaCode's central service; outages fail closed for this premium
             # capability without breaking free text chat.
-            _, entitlement_error = check_entitlement(
+            image_entitlement, entitlement_error = check_entitlement(
                 authorization,
                 hub="smart_ai",
                 feature="image_generation",
             )
             if entitlement_error is not None:
                 return entitlement_error
-            return _image_response(
-                message, image_options, session_id, session, request_id, base_url
+            return _metered_image_response(
+                message, image_options, session_id, session, request_id, base_url,
+                user_id=user_id, headers=headers, entitlement=image_entitlement or {},
             )
 
         session["messages"].append({"role": "user", "content": message})
@@ -457,15 +512,16 @@ def _ai_sync(
             if action_type == "image_generation":
                 # A model/tool-selected image action must use the same central
                 # entitlement gate as a directly classified image request.
-                _, entitlement_error = check_entitlement(
+                image_entitlement, entitlement_error = check_entitlement(
                     authorization,
                     hub="smart_ai",
                     feature="image_generation",
                 )
                 if entitlement_error is not None:
                     return entitlement_error
-                return _image_response(
-                    message, image_options, session_id, session, request_id, base_url
+                return _metered_image_response(
+                    message, image_options, session_id, session, request_id, base_url,
+                    user_id=user_id, headers=headers, entitlement=image_entitlement or {},
                 )
             return _error(
                 "UNSUPPORTED_AI_ACTION",
