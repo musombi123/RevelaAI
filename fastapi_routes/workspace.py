@@ -535,7 +535,30 @@ def _register_workspace_output(task: str, result: dict[str, Any], user_id: str, 
         for field, kind in (("workbook", "spreadsheet"), ("chart", "image")):
             item = result.get(field)
             if _stored_file(item):
-                manifest = register([item], kind, str(body.title or item.get("filename") or "RevelaAI analysis"), item.get("preview"), item)
+                preview = item.get("preview") if isinstance(item.get("preview"), dict) else {}
+                if kind == "image":
+                    preview = dict(preview)
+                    extension = "." + str(item.get("filename") or "chart.png").rsplit(".", 1)[-1].lower()
+                    if extension in {".png", ".jpg", ".jpeg"}:
+                        preview.update({
+                            "type": "image",
+                            "editable_source": {
+                                "kind": "image",
+                                "payload": {
+                                    "base_file_id": str(item.get("file_id") or ""),
+                                    "extension": extension,
+                                    "width": preview.get("width"),
+                                    "height": preview.get("height"),
+                                    "transform": {
+                                        "rotation": 0, "brightness": 100,
+                                        "contrast": 100, "saturation": 100,
+                                        "grayscale": 0, "flip_x": False, "flip_y": False,
+                                    },
+                                },
+                            },
+                            "compatibility": {"level": "editable", "warnings": ["Chart image adjustments are non-destructive; chart data remains in the accompanying workbook."]},
+                        })
+                manifest = register([item], kind, str(body.title or item.get("filename") or "RevelaAI analysis"), preview, item)
                 if manifest:
                     result[field] = manifest
         return result
