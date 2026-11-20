@@ -101,3 +101,36 @@ def test_code_import_is_text_only_and_never_claims_execution():
     assert source["source"] == "print('safe import')\n"
     assert source["extension"] == ".py"
     assert "never executed" in preview["compatibility"]["warnings"][0].lower()
+
+
+def test_png_import_creates_a_bounded_non_destructive_image_editor_source():
+    from PIL import Image
+
+    image = Image.new("RGBA", (64, 48), (20, 40, 60, 180))
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+
+    kind, preview = build_import_preview("banner.png", buffer.getvalue())
+    source = preview["editable_source"]
+
+    assert kind == "image"
+    assert source["kind"] == "image"
+    assert source["payload"]["width"] == 64
+    assert source["payload"]["height"] == 48
+    assert source["payload"]["transform"]["rotation"] == 0
+    assert source["payload"]["transform"]["brightness"] == 100
+    assert preview["compatibility"]["level"] == "editable"
+
+
+def test_gif_import_is_preview_only_and_preserves_the_original():
+    from PIL import Image
+
+    image = Image.new("RGB", (16, 16), (10, 20, 30))
+    buffer = BytesIO()
+    image.save(buffer, format="GIF")
+
+    kind, preview = build_import_preview("animation.gif", buffer.getvalue())
+
+    assert kind == "other"
+    assert preview["type"] == "image"
+    assert "editable_source" not in preview
