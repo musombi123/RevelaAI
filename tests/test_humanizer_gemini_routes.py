@@ -173,7 +173,7 @@ def test_generate_rejects_unchanged_text_after_retry(monkeypatch):
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "NO_MEANINGFUL_REWRITE"
     assert len(calls) == 2
-    assert "source text" not in response.json()["error"]["message"].lower() or "unchanged" in response.json()["error"]["message"].lower()
+    assert "remains unchanged" in response.json()["error"]["message"].lower()
     assert "humanized_text" not in response.json().get("data", {})
 
 
