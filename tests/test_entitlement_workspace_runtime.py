@@ -369,3 +369,34 @@ def test_workspace_quota_limit_is_blocked_without_retry_recommendation(monkeypat
     assert result["error_code"] == "DAILY_TOOL_QUOTA_REACHED"
     assert result["retryable"] is False
     assert result["stage"] == "quota_enforcement"
+
+
+def test_registered_general_workspace_and_zero_tools_have_dispatch_routes():
+    import inspect
+    from ai.gemini_tool_gateway import (
+        GENERAL_TOOL_DECLARATIONS,
+        WORKSPACE_TOOL_DECLARATIONS,
+        ZERO_DECLARATIONS,
+        ZERO_BY_NAME,
+        _dispatch_gemini_tool_impl,
+        is_gateway_tool,
+    )
+    from ai.workspace_tool_adapters import _dispatch_workspace_tool
+
+    gateway_source = inspect.getsource(_dispatch_gemini_tool_impl)
+    workspace_source = inspect.getsource(_dispatch_workspace_tool)
+
+    for declaration in GENERAL_TOOL_DECLARATIONS:
+        name = declaration["name"]
+        assert is_gateway_tool(name), name
+        assert f'tool_name == "{name}"' in gateway_source, name
+
+    for declaration in WORKSPACE_TOOL_DECLARATIONS:
+        name = declaration["name"]
+        assert is_gateway_tool(name), name
+        assert name in workspace_source, name
+
+    for declaration in ZERO_DECLARATIONS:
+        name = declaration["name"]
+        assert name in ZERO_BY_NAME, name
+        assert is_gateway_tool(name), name
