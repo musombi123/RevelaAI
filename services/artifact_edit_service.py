@@ -570,7 +570,7 @@ def _render_new_version(
     elif kind == "code":
         import mimetypes
         extension = str(source.get("extension") or ".txt").lower()
-        if extension not in {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql", ".txt"}:
+        if extension not in {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql", ".txt", ".sh", ".go", ".rs", ".java", ".c", ".cpp", ".cs", ".php", ".rb", ".swift", ".kt", ".xml", ".yaml", ".yml", ".toml", ".ini"}:
             raise ArtifactEditError("CODE_EXTENSION_UNSUPPORTED", "This source-code extension is not supported by the native editor.", 422)
         code = str(source.get("source") or "")
         if len(code.encode("utf-8")) > 400_000:
