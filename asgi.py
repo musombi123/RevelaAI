@@ -439,3 +439,15 @@ app.include_router(whatsapp_router)
 app.include_router(voice_router)
 app.include_router(rtb_router)
 app.include_router(core_lifecycle_router)
+
+# Install CORS as the outermost middleware so browser preflight OPTIONS requests
+# are answered before FastAPI route-method matching and security middleware.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
+    max_age=600,
+)
