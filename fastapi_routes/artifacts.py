@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from zipfile import BadZipFile, ZipFile
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 
 from services.artifact_service import (
@@ -555,7 +555,7 @@ def create_artifact_export(artifact_id: str, body: ArtifactExportInput, request:
 
 
 @router.post("")
-async def upload_artifact(request: Request, file: UploadFile = File(...), title: str = ""):
+async def upload_artifact(request: Request, file: UploadFile = File(...), title: str = Form("")):
     _object_id, user_id = _identity(request)
     user_key = hashlib.sha256(user_id.encode()).hexdigest()
     _rate_limit("upload:" + user_key, 10)
