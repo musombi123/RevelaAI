@@ -19,8 +19,12 @@ from fastapi.responses import RedirectResponse
 
 from services.artifact_service import (
     create_artifact_file, get_artifact, list_artifacts,
-    refresh_artifact_downloads, update_artifact_canva,
+    refresh_artifact_downloads, update_artifact_canva, update_artifact_metadata,
 )
+from services.artifact_edit_service import (
+    ArtifactEditError, export_artifact_format, save_native_artifact_source,
+)
+from services.artifact_import_service import build_import_preview
 from fastapi_routes.productivity import (
     _enforce_limit, _entitlement, _identity, _plan_tier, _record,
     _request_timezone, _safety,
@@ -184,6 +188,15 @@ _ALLOWED = {
     ".csv": "text/csv",
     ".txt": "text/plain",
     ".md": "text/markdown",
+    ".js": "text/javascript",
+    ".jsx": "text/javascript",
+    ".ts": "text/typescript",
+    ".tsx": "text/typescript",
+    ".py": "text/x-python",
+    ".html": "text/html",
+    ".css": "text/css",
+    ".json": "application/json",
+    ".sql": "application/sql",
 }
 _OFFICE_MARKERS = {
     ".docx": "word/document.xml",
@@ -242,11 +255,11 @@ def _validated_upload(upload: UploadFile, content: bytes) -> tuple[str, str]:
                     raise HTTPException(status_code=422, detail="The Office document package is invalid.")
         except BadZipFile as exc:
             raise HTTPException(status_code=422, detail="The Office document package is invalid.") from exc
-    if extension in {".csv", ".txt", ".md"}:
+    if extension in {".csv", ".txt", ".md", ".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql"}:
         try:
             content.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
-            raise HTTPException(status_code=422, detail="Text uploads must use UTF-8 encoding.") from exc
+            raise HTTPException(status_code=422, detail="Text and source-code uploads must use UTF-8 encoding.") from exc
     return filename[:180], expected
 
 
@@ -259,6 +272,8 @@ def _artifact_type(extension: str) -> str:
         return "spreadsheet"
     if extension in {".pdf", ".docx", ".csv", ".txt", ".md"}:
         return "document"
+    if extension in {".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".json", ".sql"}:
+        return "code"
     return "other"
 
 
@@ -271,6 +286,24 @@ class ArtifactEditInput(BaseModel):
     mode: str = Field(default="do_it_for_me", pattern="^(guide_me|do_it_for_me)$")
     proposal_id: str = Field(default="", max_length=64)
     expected_version: int | None = Field(default=None, ge=1)
+
+
+class ArtifactContentSaveInput(BaseModel):
+    expected_version: int = Field(ge=1)
+    source: dict[str, Any]
+
+
+class ArtifactExportInput(BaseModel):
+    format: str = Field(pattern="^(DOCX|PDF|XLSX|CSV|PPTX|TXT|JS|JSX|TS|TSX|PY|HTML|CSS|JSON|SQL)$")
+    expected_version: int = Field(ge=1)
+
+
+class ArtifactMetadataInput(BaseModel):
+    title: str | None = Field(default=None, max_length=180)
+    folder: str | None = Field(default=None, max_length=100)
+    tags: list[str] | None = Field(default=None, max_length=20)
+    trashed: bool | None = None
+
 
 
 @router.post("/{artifact_id}/edit")
@@ -349,11 +382,29 @@ def edit_artifact(artifact_id: str, body: ArtifactEditInput, request: Request):
 
 
 @router.get("")
-def get_artifacts(request: Request, limit: int = 50):
+def get_artifacts(
+    request: Request,
+    limit: int = 50,
+    q: str = "",
+    type: str = "",
+    folder: str | None = None,
+    include_trash: bool = False,
+):
     _object_id, user_id = _identity(request)
     _rate_limit("list:" + hashlib.sha256(user_id.encode()).hexdigest(), 120)
-    safety = _safety("artifact_delivery", {"operation": "list", "limit": limit})
-    return {"status": "success", "artifacts": list_artifacts(user_id, limit), "safety": safety}
+    safety = _safety("artifact_delivery", {
+        "operation": "list", "limit": limit, "query": str(q or "")[:120],
+        "type": str(type or "")[:32], "folder": str(folder or "")[:100],
+        "include_trash": bool(include_trash),
+    })
+    return {
+        "status": "success",
+        "artifacts": list_artifacts(
+            user_id, limit, query=q, artifact_type=type,
+            folder=folder, include_trash=include_trash,
+        ),
+        "safety": safety,
+    }
 
 
 @router.get("/{artifact_id}")
@@ -394,6 +445,91 @@ def export_artifact(artifact_id: str, request: Request, format: str | None = Non
     }
 
 
+
+
+@router.patch("/{artifact_id}")
+def patch_artifact_metadata(artifact_id: str, body: ArtifactMetadataInput, request: Request):
+    _object_id, user_id = _identity(request, body.model_dump(exclude_unset=True))
+    _rate_limit("metadata:" + hashlib.sha256(user_id.encode()).hexdigest(), 60)
+    safety = _safety("artifact_library", {
+        "operation": "update_metadata", "artifact_id": artifact_id,
+        "title_changed": body.title is not None,
+        "folder_changed": body.folder is not None,
+        "tags_changed": body.tags is not None,
+        "trash_changed": body.trashed is not None,
+    })
+    try:
+        artifact = update_artifact_metadata(
+            user_id, artifact_id, title=body.title, folder=body.folder,
+            tags=body.tags, trashed=body.trashed,
+        )
+        return {"status": "success", "artifact": artifact, "safety": safety}
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.delete("/{artifact_id}")
+def trash_artifact(artifact_id: str, request: Request):
+    _object_id, user_id = _identity(request)
+    _rate_limit("trash:" + hashlib.sha256(user_id.encode()).hexdigest(), 30)
+    safety = _safety("artifact_library", {"operation": "move_to_trash", "artifact_id": artifact_id})
+    try:
+        artifact = update_artifact_metadata(user_id, artifact_id, trashed=True)
+        return {"status": "success", "artifact": artifact, "safety": safety}
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+
+
+@router.put("/{artifact_id}/content")
+def save_artifact_content(artifact_id: str, body: ArtifactContentSaveInput, request: Request):
+    _object_id, user_id = _identity(request, {"expected_version": body.expected_version})
+    user_key = hashlib.sha256(user_id.encode()).hexdigest()
+    _rate_limit("content-save:" + user_key, 40)
+    safety = _safety("artifact_editor", {
+        "operation": "save_native_source", "artifact_id": artifact_id,
+        "expected_version": body.expected_version,
+    })
+    try:
+        artifact = save_native_artifact_source(
+            user_id, artifact_id, body.source,
+            expected_version=body.expected_version,
+        )
+        return {"status": "success", "artifact": artifact, "safety": safety}
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    except ArtifactEditError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+
+
+@router.post("/{artifact_id}/exports")
+def create_artifact_export(artifact_id: str, body: ArtifactExportInput, request: Request):
+    _object_id, user_id = _identity(request, body.model_dump())
+    user_key = hashlib.sha256(user_id.encode()).hexdigest()
+    _rate_limit("create-export:" + user_key, 20)
+    safety = _safety("artifact_export", {
+        "operation": "create_requested_export", "artifact_id": artifact_id,
+        "format": body.format, "expected_version": body.expected_version,
+    })
+    try:
+        artifact, download_url = export_artifact_format(
+            user_id, artifact_id, body.format,
+            expected_version=body.expected_version,
+        )
+        return {
+            "status": "success", "artifact": artifact,
+            "export": {"format": body.format, "download_url": download_url, "expires_in_seconds": 86400},
+            "safety": safety,
+        }
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    except ArtifactEditError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("")
 async def upload_artifact(request: Request, file: UploadFile = File(...), title: str = ""):
     _object_id, user_id = _identity(request)
@@ -415,11 +551,18 @@ async def upload_artifact(request: Request, file: UploadFile = File(...), title:
         if len(raw) > _MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Artifact uploads are limited to 15 MB.")
         filename, mime_type = _validated_upload(file, raw)
+        artifact_type, preview = build_import_preview(filename, raw)
+        if isinstance(preview.get("editable_source"), dict):
+            payload = preview["editable_source"].get("payload")
+            if isinstance(payload, dict):
+                payload["title"] = str(title or Path(filename).stem)[:180]
+        preview["filename"] = filename
         artifact = create_artifact_file(
             user_id, raw, filename, mime_type,
-            artifact_type=_artifact_type(Path(filename).suffix.lower()),
+            artifact_type=artifact_type,
             title=str(title or Path(filename).stem)[:180],
-            preview={"type": _artifact_type(Path(filename).suffix.lower()), "filename": filename},
+            preview=preview,
+            source="uploaded",
         )
         succeeded = True
         return {"status": "success", "artifact": artifact, "safety": safety, "tier": tier}
