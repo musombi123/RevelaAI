@@ -66,7 +66,7 @@ class WorkspaceExecuteInput(BaseModel):
     prompt: str = Field(min_length=1, max_length=12000)
     title: str = Field(default="", max_length=180)
     document_count: int = Field(default=1, ge=1, le=4)
-    format: str = Field(default="word", pattern="^(word|pdf|powerpoint|spreadsheet|csv|markdown)$")
+    format: str = Field(default="word", pattern="^(word|pdf|powerpoint|spreadsheet|csv|markdown|text)$")
     document_style: str = Field(default="auto", pattern="^(auto|official|standard)$")
     official_metadata: dict[str, Any] = Field(default_factory=dict)
     embedded_images: list[dict[str, Any]] = Field(default_factory=list, max_length=8)
@@ -192,28 +192,134 @@ _PRESENTATION_REQUEST_RE = re.compile(
     re.IGNORECASE,
 )
 _PRESENTATION_CREATION_RE = re.compile(
-    r"\b(?:create|make|build|generate|prepare|draft|produce|design|export|turn|convert)\b",
+    r"\b(?:create|make|build|generate|prepare|draft|produce|design|export|turn|convert|save|write)\b",
     re.IGNORECASE,
 )
 
+_EXPORT_EXTENSIONS = {
+    "pptx": ("document", "powerpoint", None, None),
+    "docx": ("document", "word", None, None),
+    "pdf": ("document", "pdf", None, None),
+    "xlsx": ("document", "spreadsheet", None, None),
+    "csv": ("document", "csv", None, None),
+    "md": ("document", "markdown", None, None),
+    "txt": ("document", "text", None, None),
+    "png": ("image", None, None, "png"),
+    "jpg": ("image", None, None, "jpg"),
+    "jpeg": ("image", None, None, "jpg"),
+    "svg": ("image", None, None, "svg"),
+    "py": ("code", None, "python", None),
+    "js": ("code", None, "javascript", None),
+    "jsx": ("code", None, "jsx", None),
+    "ts": ("code", None, "typescript", None),
+    "tsx": ("code", None, "tsx", None),
+    "html": ("code", None, "html", None),
+    "css": ("code", None, "css", None),
+    "json": ("code", None, "json", None),
+    "sql": ("code", None, "sql", None),
+    "sh": ("code", None, "bash", None),
+    "go": ("code", None, "go", None),
+    "rs": ("code", None, "rust", None),
+    "java": ("code", None, "java", None),
+    "c": ("code", None, "c", None),
+    "cpp": ("code", None, "cpp", None),
+    "cs": ("code", None, "csharp", None),
+    "php": ("code", None, "php", None),
+    "rb": ("code", None, "ruby", None),
+    "swift": ("code", None, "swift", None),
+    "kt": ("code", None, "kotlin", None),
+}
+_UNSUPPORTED_EXPORT_EXTENSIONS = {"doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "gif", "mp4", "zip", "7z"}
 
-def _infer_presentation_format(body: WorkspaceExecuteInput) -> None:
-    """Infer PPTX only when the caller did not explicitly choose another format."""
-    if "format" in body.model_fields_set or body.format != "word":
+
+def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
+    """Infer a supported requested file extension without overriding explicit API choices."""
+    text = str(body.prompt or "")
+    has_explicit_format = "format" in body.model_fields_set
+    has_explicit_task = "task" in body.model_fields_set
+    if not _PRESENTATION_CREATION_RE.search(text):
         return
-    explicit_other_deliverable = re.search(
-        r"\b(?:word document|word file|docx|pdf document|pdf report|excel workbook|spreadsheet|csv file)\b",
-        body.prompt,
+
+    match = re.search(
+        r"(?:\b(?:as|to|into|format|extension|file|export|save)\b[\s\S]{0,45}?)\.([a-z0-9]{1,8})\b",
+        text,
         re.IGNORECASE,
-    )
-    if explicit_other_deliverable:
+    ) or re.search(r"\b\.([a-z0-9]{1,8})\b", text, re.IGNORECASE)
+    extension = str(match.group(1) or "").lower() if match else ""
+    if not extension:
+        named = re.search(
+            r"\b(pptx|docx|xlsx|csv|markdown|md|txt|pdf|png|jpe?g|svg|jsx|tsx|typescript|javascript|python|json|html|css|sql|bash|shell|golang|rust|java|cpp|csharp|php|ruby|swift|kotlin|odt|ods|odp|rtf|gif|mp4|zip)\b",
+            text,
+            re.IGNORECASE,
+        )
+        extension = str(named.group(1) or "").lower() if named else ""
+    aliases = {
+        "markdown": "md", "jpeg": "jpg", "typescript": "ts", "javascript": "js",
+        "python": "py", "golang": "go", "rust": "rs", "csharp": "cs", "bash": "sh",
+        "shell": "sh", "ruby": "rb", "kotlin": "kt",
+    }
+    extension = aliases.get(extension, extension)
+
+    if extension in _UNSUPPORTED_EXPORT_EXTENSIONS:
+        raise HTTPException(
+            status_code=415,
+            detail={
+                "code": "EXPORT_FORMAT_NOT_SUPPORTED",
+                "extension": "." + extension,
+                "message": "RevelaAI cannot generate this legacy or unsupported file extension. No substitute file was created.",
+                "supported_extensions": sorted(set(_EXPORT_EXTENSIONS)),
+            },
+        )
+
+    descriptor = _EXPORT_EXTENSIONS.get(extension)
+    if descriptor:
+        task, format_name, language, image_format = descriptor
+        if task == "image" and extension == "pdf":
+            task = "image" if re.search(
+                r"\b(?:image|picture|photo|graphic|illustration|poster|flyer|logo|banner|diagram|chart)\b",
+                text,
+                re.IGNORECASE,
+            ) else "document"
+        if not has_explicit_task and body.task == "auto":
+            body.task = task
+        if format_name and not has_explicit_format and body.format == "word":
+            body.format = format_name
+        if language and not body.language:
+            body.language = language
+        if image_format:
+            body.image_options = {**body.image_options, "output_format": image_format}
         return
-    if _PRESENTATION_REQUEST_RE.search(body.prompt) and _PRESENTATION_CREATION_RE.search(body.prompt):
-        body.format = "powerpoint"
+
+    # Named format requests without an extension use the same canonical renderers.
+    if not has_explicit_format and body.format == "word":
+        if _PRESENTATION_REQUEST_RE.search(text):
+            body.format = "powerpoint"
+        elif re.search(r"\b(?:csv|comma[- ]separated values)\b", text, re.IGNORECASE):
+            body.format = "csv"
+        elif re.search(r"\b(?:excel|spreadsheet|workbook)\b", text, re.IGNORECASE):
+            body.format = "spreadsheet"
+        elif re.search(r"\b(?:plain text|text file|txt)\b", text, re.IGNORECASE):
+            body.format = "text"
+        elif re.search(r"\b(?:markdown|md file)\b", text, re.IGNORECASE):
+            body.format = "markdown"
+        elif re.search(r"\bpdf\b", text, re.IGNORECASE) and not re.search(
+            r"\b(?:image|poster|flyer|graphic|photo|picture)\b", text, re.IGNORECASE
+        ):
+            body.format = "pdf"
+        elif re.search(r"\b(?:word document|docx)\b", text, re.IGNORECASE):
+            body.format = "word"
 
 
 def _task_for(body: WorkspaceExecuteInput) -> str:
-    _infer_presentation_format(body)
+    _infer_export_settings(body)
+    if body.format in {"word", "pdf", "powerpoint", "spreadsheet", "csv", "markdown", "text"}:
+        if body.format == "pdf" and re.search(
+            r"\b(?:create|generate|design|draw)\b[\s\S]{0,50}\b(?:image|poster|flyer|graphic|photo|picture)\b",
+            body.prompt,
+            re.IGNORECASE,
+        ):
+            return "image"
+        return "document"
     if body.task != "auto":
         return body.task
     text = body.prompt.lower()
