@@ -374,27 +374,43 @@ def _automation_entitlement(authorization: str) -> dict[str, Any] | None:
         _value, error = check_entitlement(
             authorization, hub="smart_ai", feature="automation"
         )
-        _mark("core_billing", "verify_gemini_tool_automation_entitlement", "success" if error is None else "blocked")
+        _mark(
+            "core_billing",
+            "verify_gemini_tool_automation_entitlement",
+            "success" if error is None else ("denied" if getattr(error, "status_code", 503) == 402 else "unavailable"),
+        )
         if error is None:
             return None
         try:
             payload = json.loads(error.body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError, AttributeError):
             payload = {}
+        http_status = int(getattr(error, "status_code", 503))
         return {
-            "status": "blocked",
+            "status": "blocked" if http_status in {401, 402, 403} else "unavailable",
             "executed": False,
             "reason": str(payload.get("code") or "automation_entitlement_required"),
-            "message": str(payload.get("message") or "The AI automation entitlement is required."),
-            "http_status": int(getattr(error, "status_code", 402)),
+            "error_code": str(payload.get("error_code") or (
+                "ENTITLEMENT_DENIED" if http_status == 402 else
+                "ENTITLEMENT_AUTHENTICATION_FAILED" if http_status in {401, 403} else
+                "ENTITLEMENT_VERIFICATION_UNAVAILABLE"
+            )),
+            "stage": str(payload.get("stage") or "entitlement_verification"),
+            "message": str(payload.get("message") or "The AI automation entitlement could not be verified."),
+            "http_status": http_status,
+            "retryable": http_status >= 500,
         }
     except Exception as exc:
+        logger.exception("Gemini automation entitlement check failed")
         return {
             "status": "unavailable",
             "executed": False,
             "reason": "automation_entitlement_unavailable",
+            "error_code": "ENTITLEMENT_VERIFICATION_UNAVAILABLE",
+            "stage": "entitlement_verification",
             "error_type": type(exc).__name__,
             "http_status": 503,
+            "retryable": True,
         }
 
 
