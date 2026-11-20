@@ -91,13 +91,18 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
                 "rows": rows[1:],
             })
     payload = {"title": Path("Imported document").stem, "sections": sections[:80], "document_style": "standard", "official_metadata": {}}
+    warnings = [
+        "The native editor preserves text and simple tables. Advanced Word styles, section layouts, headers, footers, tracked changes and embedded objects remain in the original file and may not round-trip.",
+    ]
+    if images_present:
+        warnings.append("Embedded pictures are preserved in the original file but are not yet round-tripped by the native editor. Saving a text-only working copy will not retain them.")
     preview = {
         "type": "document",
         "sections": sections[:80],
         "images_embedded": 1 if images_present else 0,
         "compatibility": {
-            "level": "partial" if images_present else "editable",
-            "warnings": (["Embedded pictures are preserved in the original file but are not yet round-tripped by the native editor. Saving a text-only working copy will not retain them."] if images_present else []),
+            "level": "partial",
+            "warnings": warnings,
         },
     }
     return payload, preview
