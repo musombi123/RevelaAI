@@ -252,6 +252,12 @@ def _render_uploaded_raster(owner_id: str, manifest: dict[str, Any], payload: di
     base_file_id = str(payload.get("base_file_id") or "")
     if not re.fullmatch(r"[a-f0-9]{32}", base_file_id):
         raise ArtifactEditError("IMAGE_SOURCE_MISSING", "The preserved original image is unavailable. The saved original file has not been changed.", 409)
+    artifact_file_ids = set()
+    for snapshot in (manifest.get("history") or []):
+        if isinstance(snapshot, dict):
+            artifact_file_ids.update(str(value) for value in (snapshot.get("format_files") or {}).values())
+    if base_file_id not in artifact_file_ids:
+        raise ArtifactEditError("IMAGE_SOURCE_INVALID", "The selected image source does not belong to this artifact's version history.", 403)
     _meta_path, _metadata = _file_metadata(owner_id, base_file_id)
     original_path = _folder(owner_id) / base_file_id
     if not original_path.is_file():
