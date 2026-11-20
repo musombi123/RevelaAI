@@ -188,11 +188,11 @@ def _guardian_model_text(
 
 
 _PRESENTATION_REQUEST_RE = re.compile(
-    r"\\b(?:power\\s*point|pptx|presentation(?:s)?|slide\\s*deck|slides?)\\b",
+    r"\b(?:power\s*point|pptx|presentation(?:s)?|slide\s*deck|slides?)\b",
     re.IGNORECASE,
 )
 _PRESENTATION_CREATION_RE = re.compile(
-    r"\\b(?:create|make|build|generate|prepare|draft|produce|design|export|turn|convert)\\b",
+    r"\b(?:create|make|build|generate|prepare|draft|produce|design|export|turn|convert)\b",
     re.IGNORECASE,
 )
 
