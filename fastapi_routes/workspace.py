@@ -1455,7 +1455,6 @@ def preview_workspace_project(
         filename=None,
         headers={
             "Cache-Control": "private, max-age=300",
-            "X-Frame-Options": "SAMEORIGIN",
             "Content-Security-Policy": (
                 "default-src 'self' data: blob:; "
                 "script-src 'self' 'unsafe-inline'; "
@@ -1464,7 +1463,7 @@ def preview_workspace_project(
                 "font-src 'self' data:; "
                 "connect-src 'none'; "
                 "object-src 'none'; base-uri 'none'; form-action 'none'; "
-                "frame-ancestors 'self'"
+                "frame-ancestors 'self' https://revelacode.co.ke https://www.revelacode.co.ke"
             ),
             "Referrer-Policy": "no-referrer",
         },
