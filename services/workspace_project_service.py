@@ -138,7 +138,7 @@ def create_workspace_zip(
     }
 
 
-def create_web_project(owner_id: str, payload: dict[str, Any], *, public_base_url: str = "") -> dict[str, Any]:
+def _create_web_project_once(owner_id: str, payload: dict[str, Any], *, public_base_url: str = "") -> dict[str, Any]:
     title = str(payload.get("title") or "RevelaAI Web Project").strip()[:160]
     entrypoint = str(payload.get("entrypoint") or "index.html").strip()
     files = payload.get("files")
@@ -216,6 +216,135 @@ def create_web_project(owner_id: str, payload: dict[str, Any], *, public_base_ur
         # Do not leave a partially-created project tree behind.
         import shutil
         shutil.rmtree(root, ignore_errors=True)
+        raise
+
+
+class WorkspaceProjectInProgress(RuntimeError):
+    """An idempotent project request is already being created."""
+
+
+def _idempotency_record_path(owner_id: str, idempotency_key: str) -> Path:
+    owner_hash = _owner_hash(owner_id)
+    key_hash = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    return storage_root() / "workspace-projects" / owner_hash / ".idempotency" / f"{key_hash}.json"
+
+
+def _idempotent_project_is_complete(owner_id: str, result: Any) -> bool:
+    if not isinstance(result, dict):
+        return False
+    project_id = str(result.get("project_id") or "")
+    try:
+        root = _project_root(owner_id, project_id)
+        manifest_path = root / ".revela-project.json"
+        if not manifest_path.is_file() or manifest_path.is_symlink():
+            return False
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("owner_hash") != _owner_hash(owner_id):
+            return False
+        files = manifest.get("files")
+        if not isinstance(files, list) or not files:
+            return False
+        for item in files:
+            if not isinstance(item, dict):
+                return False
+            relative = _safe_project_path(item.get("path"))
+            target = (root / Path(*relative.parts)).resolve()
+            target.relative_to(root)
+            if not target.is_file() or target.is_symlink():
+                return False
+        return bool(result.get("preview_url") and result.get("zip_download_url"))
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return False
+
+
+def create_web_project(
+    owner_id: str,
+    payload: dict[str, Any],
+    *,
+    public_base_url: str = "",
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    """Create a web project once per owner/idempotency key and verify its files.
+
+    A same-key/same-payload replay returns the original project. A concurrent
+    duplicate receives an in-progress outcome rather than creating a second
+    project. The key is never used as a path directly; only its SHA-256 digest is.
+    """
+    key = str(idempotency_key or "").strip()
+    if not key:
+        result = _create_web_project_once(owner_id, payload, public_base_url=public_base_url)
+        if not _idempotent_project_is_complete(owner_id, result):
+            raise RuntimeError("Project generation returned before all project files and delivery links were verified.")
+        return result
+    if len(key) > 200 or any(ord(character) < 33 for character in key):
+        raise ValueError("The project idempotency key must contain 1–200 visible characters.")
+
+    canonical_payload = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    payload_hash = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
+    record_path = _idempotency_record_path(owner_id, key)
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    reservation = {
+        "status": "pending",
+        "payload_sha256": payload_hash,
+        "created_at": int(time.time()),
+    }
+
+    try:
+        descriptor = os.open(str(record_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        try:
+            existing = json.loads(record_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            raise WorkspaceProjectInProgress("A matching project request is already reserved. Retry with the same idempotency key.") from exc
+        if existing.get("payload_sha256") != payload_hash:
+            raise ValueError("This idempotency key has already been used for a different project payload.")
+        if existing.get("status") == "completed":
+            result = existing.get("result")
+            if _idempotent_project_is_complete(owner_id, result):
+                return result
+            raise RuntimeError("The previously generated project is incomplete on disk; no duplicate project was created.")
+        created_at = int(existing.get("created_at") or 0)
+        if existing.get("status") == "pending" and int(time.time()) - created_at > 30 * 60:
+            # A stale reservation is recoverable after a crashed generator. A live
+            # generator only performs bounded local writes and ZIP creation.
+            try:
+                record_path.unlink()
+            except FileNotFoundError:
+                pass
+            return create_web_project(
+                owner_id, payload, public_base_url=public_base_url, idempotency_key=key
+            )
+        raise WorkspaceProjectInProgress("This project request is already being processed. Retry with the same idempotency key.")
+
+    generated = False
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(reservation, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        result = _create_web_project_once(owner_id, payload, public_base_url=public_base_url)
+        generated = True
+        if not _idempotent_project_is_complete(owner_id, result):
+            raise RuntimeError("Project generation did not pass filesystem verification.")
+        completed = {
+            **reservation,
+            "status": "completed",
+            "completed_at": int(time.time()),
+            "result": result,
+        }
+        _write_text_atomic(
+            record_path,
+            json.dumps(completed, ensure_ascii=False, separators=(",", ":")),
+        )
+        return result
+    except Exception:
+        # Only release a reservation when generation did not complete. Once files
+        # exist, keep the reservation to prevent a retry from duplicating them.
+        if not generated:
+            try:
+                record_path.unlink()
+            except FileNotFoundError:
+                pass
         raise
 
 
