@@ -366,6 +366,7 @@ def list_artifacts(
     artifact_type: str = "",
     folder: str | None = None,
     include_trash: bool = False,
+    trashed_only: bool = False,
 ) -> list[dict[str, Any]]:
     """List only the authenticated owner's artifacts with bounded Library filters."""
     root = _folder(owner_id)
@@ -382,6 +383,8 @@ def list_artifacts(
             if not isinstance(manifest, dict) or manifest.get("owner_hash") != _owner_hash(owner_id):
                 continue
             trashed = bool(manifest.get("trashed_at"))
+            if trashed_only and not trashed:
+                continue
             if trashed and not include_trash:
                 continue
             if wanted_type and str(manifest.get("type") or "").casefold() != wanted_type:
