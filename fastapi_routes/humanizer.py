@@ -78,7 +78,7 @@ def _rewrite_similarity(source: str, candidate: str) -> float:
     right = _comparison_text(candidate)
     if not left or not right:
         return 1.0 if left == right else 0.0
-    return SequenceMatcher(None, left, right, autojunk=False).ratio()
+    return SequenceMatcher(None, left, right).ratio()
 
 
 def _humanizer_system_prompt(style: str, *, retry: bool = False) -> str:
@@ -220,6 +220,7 @@ async def humanizer_generate_with_gemini(request: Request):
             if retry_similarity < similarity:
                 rewritten = retry_text
                 similarity = retry_similarity
+                result = retry_result
 
     if similarity >= GEMINI_REWRITE_SIMILARITY_LIMIT:
         LOG.warning(
