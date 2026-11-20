@@ -1446,6 +1446,8 @@ def _request_gemini(
     model: str,
     messages: list[dict[str, str]],
     function_declarations: list[dict[str, Any]] | None = None,
+    function_calling_mode: str = "AUTO",
+    allowed_function_names: list[str] | None = None,
 ) -> dict[str, Any]:
 
     if not GEMINI_ENABLED:
@@ -1537,9 +1539,21 @@ def _request_gemini(
             safe_declarations.append(safe_item)
     if safe_declarations:
         payload["tools"] = [{"functionDeclarations": safe_declarations}]
-        payload["toolConfig"] = {
-            "functionCallingConfig": {"mode": "AUTO"}
-        }
+        # AUTO lets Gemini decide whether a registered function helps. ANY is
+        # used only for deterministic export/image intents and is restricted to
+        # the one server-selected tool name, so plain questions stay conversational.
+        mode = str(function_calling_mode or "AUTO").strip().upper()
+        if mode not in {"AUTO", "ANY", "NONE"}:
+            mode = "AUTO"
+        call_config: dict[str, Any] = {"mode": mode}
+        declared_names = {item["name"] for item in safe_declarations}
+        allowed = [
+            str(name) for name in (allowed_function_names or [])
+            if str(name) in declared_names
+        ]
+        if mode == "ANY" and allowed:
+            call_config["allowedFunctionNames"] = allowed
+        payload["toolConfig"] = {"functionCallingConfig": call_config}
 
     encoded_model = quote(
         model,
@@ -1786,6 +1800,8 @@ def _process_gemini_long_input(
     session_id: str | None,
     context: list[dict[str, Any]] | None,
     function_declarations: list[dict[str, Any]] | None,
+    function_calling_mode: str = "AUTO",
+    allowed_function_names: list[str] | None = None,
     force_chunking: bool = False,
 ) -> dict[str, Any]:
     """Map long source material into bounded analyses, then synthesise one answer."""
@@ -1915,6 +1931,8 @@ def _process_gemini_long_input(
             session_id=session_id,
             context=safe_context,
             function_declarations=function_declarations,
+            function_calling_mode=function_calling_mode,
+            allowed_function_names=allowed_function_names,
             _allow_long_input=False,
         )
     except AIClientError as exc:
@@ -1956,6 +1974,8 @@ def _ask_gemini_text(
     session_id: str | None = None,
     context: list[dict[str, Any]] | None = None,
     function_declarations: list[dict[str, Any]] | None = None,
+    function_calling_mode: str = "AUTO",
+    allowed_function_names: list[str] | None = None,
     _allow_long_input: bool = True,
 ) -> dict[str, Any]:
 
@@ -1988,6 +2008,8 @@ def _ask_gemini_text(
             session_id=session_id,
             context=context,
             function_declarations=function_declarations,
+            function_calling_mode=function_calling_mode,
+            allowed_function_names=allowed_function_names,
         )
 
     messages = build_messages(
@@ -2023,6 +2045,8 @@ def _ask_gemini_text(
             request_kwargs: dict[str, Any] = {
                 "model": model,
                 "messages": messages,
+                "function_calling_mode": function_calling_mode,
+                "allowed_function_names": allowed_function_names,
             }
             if function_declarations:
                 request_kwargs["function_declarations"] = function_declarations
@@ -2061,6 +2085,8 @@ def _ask_gemini_text(
                             model=model,
                             messages=mandatory_messages,
                             function_declarations=function_declarations,
+                            function_calling_mode=function_calling_mode,
+                            allowed_function_names=allowed_function_names,
                         )
                         messages = mandatory_messages
                         context_metadata = {
@@ -2097,6 +2123,8 @@ def _ask_gemini_text(
                             session_id=session_id,
                             context=context,
                             function_declarations=function_declarations,
+                            function_calling_mode=function_calling_mode,
+                            allowed_function_names=allowed_function_names,
                             force_chunking=True,
                         )
                     raise AIClientError(
@@ -2196,6 +2224,8 @@ def ask_gemini(
     session_id: str | None = None,
     context: list[dict[str, Any]] | None = None,
     function_declarations: list[dict[str, Any]] | None = None,
+    function_calling_mode: str = "AUTO",
+    allowed_function_names: list[str] | None = None,
 ) -> dict[str, Any]:
 
     if not str(
@@ -2223,6 +2253,8 @@ def ask_gemini(
             session_id=session_id,
             context=context,
             function_declarations=function_declarations,
+            function_calling_mode=function_calling_mode,
+            allowed_function_names=allowed_function_names,
         )
 
     except AIClientError as exc:
@@ -4576,6 +4608,8 @@ def ask_hf(
     session_id: str | None = None,
     context: list[dict[str, Any]] | None = None,
     gemini_function_declarations: list[dict[str, Any]] | None = None,
+    gemini_function_calling_mode: str = "AUTO",
+    gemini_allowed_function_names: list[str] | None = None,
 ) -> dict:
 
     """
@@ -4678,6 +4712,8 @@ def ask_hf(
                 }
                 if gemini_function_declarations:
                     gemini_call_kwargs["function_declarations"] = gemini_function_declarations
+                    gemini_call_kwargs["function_calling_mode"] = gemini_function_calling_mode
+                    gemini_call_kwargs["allowed_function_names"] = gemini_allowed_function_names
                 result = _ask_gemini_text(**gemini_call_kwargs)
 
                 print(
