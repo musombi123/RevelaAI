@@ -231,7 +231,7 @@ _EXPORT_EXTENSIONS = {
     "kt": ("code", None, "kotlin", None),
     "xml": ("code", None, "xml", None),
     "yaml": ("code", None, "yaml", None),
-    "yml": ("code", None, "yaml", None),
+    "yml": ("code", None, "yml", None),
     "toml": ("code", None, "toml", None),
     "ini": ("code", None, "ini", None),
 }
