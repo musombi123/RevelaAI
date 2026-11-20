@@ -307,6 +307,7 @@ class ArtifactEditInput(BaseModel):
     mode: str = Field(default="do_it_for_me", pattern="^(guide_me|do_it_for_me)$")
     proposal_id: str = Field(default="", max_length=64)
     expected_version: int | None = Field(default=None, ge=1)
+    studio_session: bool = False
 
 
 class ArtifactContentSaveInput(BaseModel):
@@ -374,6 +375,7 @@ def edit_artifact(artifact_id: str, body: ArtifactEditInput, request: Request):
 
         artifact = transition_artifact_editor(
             user_id, artifact_id, body.action, mode=body.mode,
+            studio_session=body.studio_session,
         )
         return {
             "status": "success",
