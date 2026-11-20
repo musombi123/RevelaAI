@@ -90,6 +90,7 @@ def test_entitlement_outage_retries_with_bounded_attempts_and_fails_closed(monke
     assert error.status_code == 503
     assert body["error_code"] == "ENTITLEMENT_VERIFICATION_UNAVAILABLE"
     assert body["stage"] == "entitlement_verification"
+    assert body["retryable"] is True
     assert body["attempts"] == 3
     assert body["request_id"] == "outage-123"
     assert len(calls) == 3
