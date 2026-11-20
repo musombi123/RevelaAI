@@ -251,8 +251,13 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
     )
     extension = str(match.group(1) or "").lower() if match else ""
     if not extension:
+        direct = re.search(r"\\.([a-z0-9]{1,8})\\b", text, re.IGNORECASE)
+        candidate = str(direct.group(1) or "").lower() if direct else ""
+        if candidate in _EXPORT_EXTENSIONS or candidate in _UNSUPPORTED_EXPORT_EXTENSIONS:
+            extension = candidate
+    if not extension:
         named = re.search(
-            r"\b(pptx|docx|xlsx|csv|markdown|md|txt|pdf|png|jpe?g|svg|jsx|tsx|typescript|javascript|python|json|html|css|sql|bash|shell|golang|rust|java|cpp|csharp|php|ruby|swift|kotlin|doc|xls|ppt|odt|ods|odp|rtf|gif|mp4|zip)\b",
+            r"\b(pptx|docx|xlsx|csv|markdown|md|txt|pdf|png|jpe?g|svg|jsx|tsx|typescript|javascript|python|json|html|css|sql|bash|shell|golang|rust|java|cpp|csharp|php|ruby|swift|kotlin|xml|yaml|yml|toml|ini|doc|xls|ppt|odt|ods|odp|rtf|gif|mp4|zip)\b",
             text,
             re.IGNORECASE,
         )
