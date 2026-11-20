@@ -123,3 +123,47 @@ def test_abandoned_studio_edit_lease_expires_and_releases_artifact(tmp_path, mon
     assert recovered["edit_state"] == "idle"
     assert recovered["review_due"] is True
     assert artifact_service._load_manifest("studio-user", artifact["id"])["edit_expires_at"] is None
+
+
+
+def test_image_artifact_uses_the_user_requested_primary_export_format(monkeypatch, tmp_path):
+    import uuid
+    from services import artifact_service, runtime_config
+
+    image_root = tmp_path / "generated-images"
+    image_root.mkdir()
+    storage_root = tmp_path / "private-files"
+    monkeypatch.setattr(runtime_config, "IMAGE_DIR", str(image_root))
+    monkeypatch.setenv("REVELAAI_PRODUCTIVITY_DIR", str(storage_root))
+    monkeypatch.setenv("REVELAAI_FILE_SIGNING_SECRET", "test-signing-secret-that-is-at-least-32-bytes")
+
+    png_name = "revelaai_" + uuid.uuid4().hex + ".png"
+    pdf_name = "revelaai_" + uuid.uuid4().hex + ".pdf"
+    (image_root / png_name).write_bytes(b"\x89PNG\r\n\x1a\nimage-data")
+    (image_root / pdf_name).write_bytes(b"%PDF-1.7 test-poster")
+
+    asset = {
+        "filename": png_name,
+        "downloads": {
+            "png": "https://files.example.test/ai/images/" + png_name,
+            "pdf": "https://files.example.test/ai/images/" + pdf_name,
+        },
+        "width": 1080,
+        "height": 1350,
+        "aspect_ratio": "4:5",
+        "image_plan": {"kind": "poster"},
+        "design_brief": {"template": "poster"},
+    }
+
+    artifact = artifact_service.register_image_asset(
+        "image-user",
+        asset,
+        "Campaign poster",
+        preferred_format="pdf",
+    )
+
+    assert artifact["filename"].endswith(".pdf")
+    assert artifact["mime_type"] == "application/pdf"
+    assert artifact["format_downloads"]["PDF"]
+    assert artifact["preview_url"].endswith("&inline=true")
+    assert artifact["preview_url"] != artifact["download_url"]
