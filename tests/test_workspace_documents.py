@@ -188,3 +188,19 @@ def test_document_task_creates_and_verifies_real_pptx_artifact(monkeypatch):
     assert result["verification"]["file_created"] is True
     assert result["verification"]["artifact_format"] == "pptx"
     assert result["verification"]["slide_count"] == 2
+
+
+
+def test_word_and_pdf_deliverables_are_not_inferred_as_powerpoint():
+    word = workspace.WorkspaceExecuteInput(
+        task="auto",
+        prompt="Create a Word document explaining how to prepare a presentation.",
+    )
+    pdf = workspace.WorkspaceExecuteInput(
+        task="auto",
+        prompt="Generate a PDF report about good slide design.",
+    )
+    assert workspace._task_for(word) == "document"
+    assert word.format == "word"
+    assert workspace._task_for(pdf) == "document"
+    assert pdf.format == "word"
