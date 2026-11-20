@@ -241,10 +241,10 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
         return
 
     match = re.search(
-        r"(?:\b(?:as|to|into|format|extension|file|export|save)\b[\s\S]{0,45}?)\.([a-z0-9]{1,8})\b",
+        r"\b(?:as|to|into|format|extension|file|export|save|download)\s+(?:(?:a|an|the)\s+)?(?:[\w-]+\s+){0,2}\.([a-z0-9]{1,8})\b",
         text,
         re.IGNORECASE,
-    ) or re.search(r"\b\.([a-z0-9]{1,8})\b", text, re.IGNORECASE)
+    )
     extension = str(match.group(1) or "").lower() if match else ""
     if not extension:
         named = re.search(
@@ -252,7 +252,15 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
             text,
             re.IGNORECASE,
         )
-        extension = str(named.group(1) or "").lower() if named else ""
+        if named:
+            before = text[max(0, named.start() - 48):named.start()]
+            after = text[named.end():named.end() + 24]
+            export_cue = (
+                re.search(r"\b(?:as|to|into|format|extension|file|export|save|download|create|make|prepare|generate|produce|build)\b", before, re.IGNORECASE)
+                or re.match(r"\s*(?:file|format|export|output|document|workbook|deck)\b", after, re.IGNORECASE)
+                or str(named.group(1) or "").lower() in {"pptx", "docx", "xlsx", "csv", "pdf", "md", "txt"}
+            )
+            extension = str(named.group(1) or "").lower() if export_cue else ""
     aliases = {
         "markdown": "md", "jpeg": "jpg", "typescript": "ts", "javascript": "js",
         "python": "py", "golang": "go", "rust": "rs", "csharp": "cs", "bash": "sh",
@@ -801,14 +809,14 @@ def _document_task(body: WorkspaceExecuteInput, user_id: str, request: Request) 
         if body.format == "markdown":
             generation_prompt = (
                 body.prompt
-                + "\\n\\nReturn a complete, polished Markdown file. Use appropriate headings, lists and tables. "
+                + "\n\nReturn a complete, polished Markdown file. Use appropriate headings, lists and tables. "
                 + "Return only Markdown source, without a conversational preamble or code fence."
             )
             extension, mime_type = ".md", "text/markdown"
         else:
             generation_prompt = (
                 body.prompt
-                + "\\n\\nReturn the complete requested content as plain UTF-8 text. "
+                + "\n\nReturn the complete requested content as plain UTF-8 text. "
                 + "Do not use Markdown headings, code fences, HTML tags or a conversational preamble. "
                 + "Use plain-text headings and line breaks only where useful."
             )
