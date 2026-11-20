@@ -10,6 +10,7 @@ def test_workspace_artifact_tools_are_registered_as_native_gemini_functions():
         "revelaai_generate_image",
         "revelaai_create_web_project",
         "revelaai_create_zip",
+        "revelaai_propose_local_project_changes",
     }
     assert expected.issubset(names)
     assert all(is_gateway_tool(name) for name in expected)
@@ -33,3 +34,40 @@ def test_tool_declarations_are_native_schemas_not_system_prompt_text():
     assert "slides" in export["parameters"]["properties"]
     assert "sections" in export["parameters"]["properties"]
     assert "sheets" in export["parameters"]["properties"]
+
+
+
+def test_local_project_edits_are_forced_only_when_local_context_is_available():
+    assert required_tool_names(
+        "Fix the login component and update its API handling",
+        local_workspace_available=True,
+    ) == ["revelaai_propose_local_project_changes"]
+    assert required_tool_names(
+        "Fix the login component and update its API handling",
+        local_workspace_available=False,
+    ) == []
+    assert required_tool_names(
+        "Create a PowerPoint about my project",
+        local_workspace_available=True,
+    ) == ["revelaai_export_artifact"]
+
+
+def test_local_project_proposals_are_bounded_and_reject_unsafe_paths():
+    from ai.workspace_tool_adapters import _validate_local_change_proposal
+
+    result = _validate_local_change_proposal({
+        "title": "Fix login",
+        "summary": "Fix the token refresh bug.",
+        "files": [{"path": "src/auth.js", "content": "export function login() {}", "reason": "Replace broken login flow."}],
+    })
+    assert result["requires_user_approval"] is True
+    assert result["applied"] is False
+    assert result["files"][0]["sha256"]
+
+    for unsafe in ("../outside.js", ".env", "config/secrets.json", "C:/Windows/system.ini"):
+        with pytest.raises(ValueError):
+            _validate_local_change_proposal({
+                "title": "Unsafe",
+                "summary": "No",
+                "files": [{"path": unsafe, "content": "x"}],
+            })
