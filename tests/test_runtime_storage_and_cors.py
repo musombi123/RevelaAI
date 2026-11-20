@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from asgi import app
+from revela_platform.fastapi_app import app
 from services import productivity_service
 
 
@@ -31,3 +31,10 @@ def test_ai_post_preflight_is_handled_by_cors_middleware():
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "https://revelacode.co.ke"
     assert "POST" in response.headers["access-control-allow-methods"]
+
+
+def test_ai_endpoint_accepts_plain_options_probe():
+    response = TestClient(app).options("/ai")
+
+    assert response.status_code == 204
+    assert response.headers["allow"] == "POST, OPTIONS"
