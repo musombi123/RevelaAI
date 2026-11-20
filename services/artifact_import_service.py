@@ -127,8 +127,11 @@ def _import_xlsx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
     sheets = []
     warnings = []
     total_cells = 0
+    native_editable = True
     try:
         for worksheet in list(workbook.worksheets)[:_MAX_SHEETS]:
+            if not native_editable:
+                break
             rows: list[list[Any]] = []
             for row in worksheet.iter_rows(max_row=_MAX_ROWS + 1, max_col=_MAX_COLUMNS, values_only=True):
                 values = [None if value is None else value for value in row]
@@ -139,13 +142,30 @@ def _import_xlsx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
                 rows.append(values)
                 total_cells += len(values)
                 if total_cells > 80_000:
-                    raise ValueError("This workbook has too many populated cells for the safe in-browser editor. The original file is still available.")
+                    native_editable = False
+                    warnings.append("This workbook exceeds the 80,000-cell native editor limit. The original file is preserved in read-only mode.")
+                    break
+                if any(
+                    isinstance(value, str)
+                    and value.startswith("=")
+                    and (
+                        len(value) > 250
+                        or not re.fullmatch(r"=[A-Z0-9_.$():,+*/ -]+", value.upper())
+                        or re.search(r"\[[^]]+\]|!|WEBSERVICE|HYPERLINK|DDE|INDIRECT|OFFSET", value, re.I)
+                    )
+                    for value in values
+                ):
+                    native_editable = False
+                    warnings.append("This workbook contains external or unsupported formulas. It is available in read-only mode to avoid recalculating untrusted workbook expressions.")
+                    break
             if not rows:
                 sheets.append({"name": worksheet.title[:31], "headers": [], "rows": []})
                 continue
             headers = [str(value)[:200] if value is not None else "" for value in rows[0]]
             body_rows = rows[1:]
             sheets.append({"name": worksheet.title[:31], "headers": headers, "rows": body_rows})
+            if not native_editable:
+                break
         if len(workbook.worksheets) > _MAX_SHEETS:
             warnings.append(f"Only the first {_MAX_SHEETS} worksheets are available in the editor.")
     finally:
@@ -159,6 +179,7 @@ def _import_xlsx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
         ],
         "compatibility": {"level": "partial" if warnings else "editable", "warnings": warnings + ["Complex Excel formatting, charts, pivot tables, macros and external connections are retained in the original but are not imported into the native workbook model."]},
     }
+    preview["native_editable"] = native_editable
     return payload, preview
 
 
@@ -242,6 +263,9 @@ def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, 
     elif extension == ".xlsx":
         kind = "spreadsheet"
         payload, details = _import_xlsx(content)
+        if details.pop("native_editable", True) is False:
+            payload = None
+            details["compatibility"]["level"] = "read_only"
         preview.update(details)
     elif extension == ".pptx":
         kind = "slide_deck"
