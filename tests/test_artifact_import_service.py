@@ -134,3 +134,39 @@ def test_gif_import_is_preview_only_and_preserves_the_original():
     assert kind == "image"
     assert preview["type"] == "image"
     assert "editable_source" not in preview
+
+
+def test_csv_over_native_row_limit_is_preserved_read_only():
+    content = ("Column\n" + "\n".join(str(index) for index in range(5_005))).encode()
+    kind, preview = build_import_preview("large.csv", content)
+
+    assert kind == "spreadsheet"
+    assert "editable_source" not in preview
+    assert preview["compatibility"]["level"] == "read_only"
+    assert any("5,000-row" in warning for warning in preview["compatibility"]["warnings"])
+
+
+def test_xlsx_with_too_many_sheets_is_preserved_read_only():
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    workbook.active.title = "Sheet 1"
+    for index in range(2, 22):
+        workbook.create_sheet("Sheet " + str(index))
+    buffer = BytesIO()
+    workbook.save(buffer)
+
+    kind, preview = build_import_preview("many-sheets.xlsx", buffer.getvalue())
+
+    assert kind == "spreadsheet"
+    assert "editable_source" not in preview
+    assert preview["compatibility"]["level"] == "read_only"
+
+
+def test_oversized_text_file_is_not_silently_truncated_for_editing():
+    content = ("x" * 400_001).encode()
+    kind, preview = build_import_preview("large.txt", content)
+
+    assert kind == "document"
+    assert "editable_source" not in preview
+    assert preview["compatibility"]["level"] == "read_only"
