@@ -220,7 +220,7 @@ def _rate_limit(key: str, limit: int = 60) -> None:
 
 
 def _validated_upload(upload: UploadFile, content: bytes) -> tuple[str, str]:
-    filename = Path(str(upload.filename or "")).name
+    filename = str(upload.filename or "").replace(chr(92), "/").split("/")[-1].strip()
     extension = Path(filename).suffix.lower()
     if not filename or extension not in _ALLOWED:
         raise HTTPException(status_code=415, detail="Supported uploads: PDF, PNG, JPG, GIF, safe SVG, DOCX, PPTX, XLSX, CSV, TXT and Markdown.")
@@ -575,7 +575,16 @@ async def upload_artifact(request: Request, file: UploadFile = File(...), title:
         if len(raw) > _MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Artifact uploads are limited to 15 MB.")
         filename, mime_type = _validated_upload(file, raw)
-        artifact_type, preview = build_import_preview(filename, raw)
+        try:
+            artifact_type, preview = build_import_preview(filename, raw)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            LOG.exception("Artifact import parsing failed | extension=%s", Path(filename).suffix.lower())
+            raise HTTPException(
+                status_code=422,
+                detail="This file could not be safely converted for Studio. The upload was not saved; your original file remains unchanged.",
+            ) from exc
         if isinstance(preview.get("editable_source"), dict):
             payload = preview["editable_source"].get("payload")
             if isinstance(payload, dict):
