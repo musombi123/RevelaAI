@@ -235,7 +235,7 @@ _EXPORT_EXTENSIONS = {
     "toml": ("code", None, "toml", None),
     "ini": ("code", None, "ini", None),
 }
-_UNSUPPORTED_EXPORT_EXTENSIONS = {"doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "gif", "mp4", "zip", "7z"}
+_UNSUPPORTED_EXPORT_EXTENSIONS = {"doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "gif", "mp4", "webp", "zip", "7z"}
 
 
 def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
@@ -253,7 +253,7 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
     extension = str(match.group(1) or "").lower() if match else ""
     if not extension:
         target = re.search(
-            r"\b(?:as|to|into|in|format|export|save|download)\s+(?:(?:a|an|the)\s+)?(?:file\s+as\s+)?(pptx|docx|xlsx|csv|markdown|md|txt|pdf|png|jpe?g|svg|jsx|tsx|typescript|javascript|python|json|html|css|sql|bash|shell|golang|rust|java|cpp|csharp|php|ruby|swift|kotlin|xml|yaml|yml|toml|ini|doc|xls|ppt|odt|ods|odp|rtf|gif|mp4|zip|7z)\b",
+            r"\b(?:as|to|into|in|format|export|save|download)\s+(?:(?:a|an|the)\s+)?(?:file\s+as\s+)?(pptx|docx|xlsx|csv|markdown|md|txt|pdf|png|jpe?g|svg|jsx|tsx|typescript|javascript|python|json|html|css|sql|bash|shell|golang|rust|java|cpp|csharp|php|ruby|swift|kotlin|xml|yaml|yml|toml|ini|doc|xls|ppt|odt|ods|odp|rtf|gif|mp4|webp|zip|7z)\b",
             text,
             re.IGNORECASE,
         )
