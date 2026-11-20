@@ -30,6 +30,7 @@ def test_markdown_import_preserves_heading_structure():
     assert source["sections"][0]["heading"] == "Overview"
     assert source["sections"][1]["heading"] == "Next steps"
     assert source["sections"][1]["level"] == 2
+    assert source["extension"] == ".md"
 
 
 def test_docx_import_extracts_text_and_warns_about_formatting_round_trip():
