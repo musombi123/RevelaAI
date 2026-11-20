@@ -375,22 +375,52 @@ def register_image_asset(owner_id: str, asset: dict[str, Any], title: str) -> di
     artifact_type = "logo" if "logo" in request_text or template == "logo_sheet" else (
         "banner" if "banner" in request_text or kind == "banner" else "image"
     )
-    primary = next(
-        (x.get("file_id") for x in stored_files if str(x.get("filename", "")).lower().endswith(".png")),
-        stored_files[0].get("file_id"),
+    primary_record = next(
+        (
+            item for item in stored_files
+            if Path(str(item.get("filename") or "")).suffix.lower() in {".png", ".jpg", ".jpeg"}
+        ),
+        None,
     )
+    if primary_record is None:
+        primary_record = next(
+            (item for item in stored_files if str(item.get("filename", "")).lower().endswith(".png")),
+            stored_files[0],
+        )
+    primary = str(primary_record.get("file_id") or "")
+    primary_extension = Path(str(primary_record.get("filename") or "")).suffix.lower()
+    preview = {
+        "type": "image",
+        "width": asset.get("width"),
+        "height": asset.get("height"),
+        "aspect_ratio": asset.get("aspect_ratio"),
+        "format_metadata": asset.get("format_metadata") if isinstance(asset.get("format_metadata"), dict) else {},
+        "size_label": (asset.get("format_metadata") or {}).get("size_label") if isinstance(asset.get("format_metadata"), dict) else None,
+        "design_brief": brief,
+    }
+    if primary and primary_extension in {".png", ".jpg", ".jpeg"}:
+        preview["editable_source"] = {
+            "kind": "image",
+            "payload": {
+                "base_file_id": primary,
+                "extension": primary_extension,
+                "width": asset.get("width"),
+                "height": asset.get("height"),
+                "transform": {
+                    "rotation": 0,
+                    "brightness": 100,
+                    "contrast": 100,
+                    "saturation": 100,
+                    "grayscale": 0,
+                    "flip_x": False,
+                    "flip_y": False,
+                },
+            },
+        }
     return register_artifact(
         owner_id, stored_files, artifact_type=artifact_type,
-        title=title or "RevelaAI image", preview={
-            "type": "image",
-            "width": asset.get("width"),
-            "height": asset.get("height"),
-            "aspect_ratio": asset.get("aspect_ratio"),
-            "format_metadata": asset.get("format_metadata") if isinstance(asset.get("format_metadata"), dict) else {},
-            "size_label": (asset.get("format_metadata") or {}).get("size_label") if isinstance(asset.get("format_metadata"), dict) else None,
-            "design_brief": brief,
-        },
-        primary_file_id=str(primary or ""),
+        title=title or "RevelaAI image", preview=preview,
+        primary_file_id=primary,
     )
 
 
