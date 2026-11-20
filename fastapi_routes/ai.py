@@ -18,6 +18,7 @@ from typing import Any, Mapping
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from ai.ai_client import get_image_provider_status
@@ -714,6 +715,12 @@ async def generated_image_asset(filename: str):
         return _error("IMAGE_NOT_FOUND", "This generated file has expired or does not exist.", 404)
     media_types = {".png": "image/png", ".jpg": "image/jpeg", ".pdf": "application/pdf", ".svg": "image/svg+xml"}
     return FileResponse(path, media_type=media_types.get(path.suffix.lower(), "application/octet-stream"), filename=filename, content_disposition_type="inline")
+
+
+@router.options("/ai", include_in_schema=False)
+async def ai_options():
+    """Answer explicit OPTIONS probes for the main AI endpoint."""
+    return Response(status_code=204, headers={"Allow": "POST, OPTIONS"})
 
 
 @router.post("/ai")
