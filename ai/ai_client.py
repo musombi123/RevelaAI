@@ -1511,8 +1511,8 @@ def _request_gemini(
             ]
         }
 
-    # Function declarations are only supplied by the authenticated Core Mesh
-    # operator path. Copy the supported fields and cap the catalogue size.
+    # Function declarations come from the authenticated turn's registered
+    # capability adapters. Only validated native schemas enter the provider call.
     safe_declarations: list[dict[str, Any]] = []
     if isinstance(function_declarations, list):
         for item in function_declarations[:64]:
@@ -1957,7 +1957,7 @@ def _process_gemini_long_input(
         "total_sections": len(chunks),
         "completed_sections": len(notes),
         "source_characters": len(source_text),
-        "tool_calls_deferred_until_synthesis": bool(function_declarations),
+        "tool_calling_deferred_until_final_synthesis": bool(function_declarations),
     }
     return final_result
 
@@ -2141,6 +2141,24 @@ def _ask_gemini_text(
                 raise exc
 
             tool_calls = _extract_gemini_function_calls(data)
+            if allowed_function_names:
+                allowed_names = {str(name) for name in allowed_function_names}
+                unexpected_calls = [
+                    call for call in tool_calls
+                    if str(call.get("name") or "") not in allowed_names
+                ]
+                if unexpected_calls:
+                    raise AIClientError(
+                        "Gemini returned a function outside the server-selected tool allowlist. No function was executed.",
+                        provider="gemini",
+                        error_code="gemini_tool_call_not_allowed",
+                    )
+                if not tool_calls:
+                    raise AIClientError(
+                        "Gemini did not return the required native function call. No text-only substitute was used and no artifact was created.",
+                        provider="gemini",
+                        error_code="gemini_required_tool_not_called",
+                    )
             response_text = "" if tool_calls else _extract_gemini_response(data)
             finish_reason = _candidate_finish_reason(data)
 
