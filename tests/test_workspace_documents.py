@@ -223,6 +223,7 @@ def test_word_and_pdf_deliverables_are_not_inferred_as_powerpoint():
         ("Create a promotional poster as .pdf", "image", "pdf", "", "pdf"),
         ("Generate an XML source file as .xml", "code", "word", "xml", ""),
         ("Generate a YAML config file as .yaml", "code", "word", "yaml", ""),
+        ("Generate a YML config file as .yml", "code", "word", "yml", ""),
         ("Generate a TOML config file as .toml", "code", "word", "toml", ""),
         ("Generate an INI config file as .ini", "code", "word", "ini", ""),
         ("Convert this DOCX report to PDF", "document", "pdf", "", ""),
