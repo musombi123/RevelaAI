@@ -1,3 +1,5 @@
+import pytest
+
 from ai.gemini_tool_gateway import gemini_tool_declarations, is_gateway_tool
 from ai.workspace_tool_adapters import WORKSPACE_TOOL_DECLARATIONS, required_tool_names
 
