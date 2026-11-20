@@ -154,13 +154,13 @@ def run_safe_local_command(root: Path, command: str) -> dict[str, Any]:
         return {
             "command": "help",
             "output": (
-                "Supported safe commands:\\n"
-                "pwd\\n"
-                "ls [relative-path]\\n"
-                "find [relative-path]\\n"
-                "cat <relative-file>\\n"
-                "grep <text> <relative-file>\\n"
-                "validate <relative-file>\\n"
+                "Supported safe commands:\n"
+                "pwd\n"
+                "ls [relative-path]\n"
+                "find [relative-path]\n"
+                "cat <relative-file>\n"
+                "grep <text> <relative-file>\n"
+                "validate <relative-file>\n"
                 "No shell, process launch, package install or arbitrary command execution is available."
             ),
             "executed": False,
@@ -177,7 +177,7 @@ def run_safe_local_command(root: Path, command: str) -> dict[str, Any]:
                 continue
             label = item.name + ("/" if item.is_dir() else "")
             entries.append(label)
-        return {"command": name, "output": "\\n".join(entries) or "(empty directory)", "executed": False}
+        return {"command": name, "output": "\n".join(entries) or "(empty directory)", "executed": False}
     if name == "find" and len(args) <= 1:
         folder = _safe_relative(root, args[0], allow_root=True) if args else root.resolve()
         if not folder.is_dir():
@@ -195,7 +195,7 @@ def run_safe_local_command(root: Path, command: str) -> dict[str, Any]:
                     break
             if len(entries) >= 250:
                 break
-        return {"command": name, "output": "\\n".join(entries) or "(no indexed text files)", "executed": False}
+        return {"command": name, "output": "\n".join(entries) or "(no indexed text files)", "executed": False}
     if name == "cat" and len(args) == 1:
         path = _safe_relative(root, args[0])
         if not path.is_file() or not _text_file(path):
@@ -210,7 +210,7 @@ def run_safe_local_command(root: Path, command: str) -> dict[str, Any]:
             raise ValueError("grep accepts one indexed UTF-8 text file.")
         content = _read_text(path, 256 * 1024)
         matches = [f"{index}:{line[:500]}" for index, line in enumerate(content.splitlines(), 1) if needle.casefold() in line.casefold()]
-        return {"command": name, "output": "\\n".join(matches[:100]) or "(no matches)", "executed": False}
+        return {"command": name, "output": "\n".join(matches[:100]) or "(no matches)", "executed": False}
     if name == "validate" and len(args) == 1:
         path = _safe_relative(root, args[0])
         if not path.is_file() or not _text_file(path):
