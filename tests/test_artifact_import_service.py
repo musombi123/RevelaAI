@@ -131,6 +131,6 @@ def test_gif_import_is_preview_only_and_preserves_the_original():
 
     kind, preview = build_import_preview("animation.gif", buffer.getvalue())
 
-    assert kind == "other"
+    assert kind == "image"
     assert preview["type"] == "image"
     assert "editable_source" not in preview
