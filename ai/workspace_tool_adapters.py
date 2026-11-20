@@ -640,6 +640,19 @@ def _dispatch_workspace_tool(
             "Workspace tool failed | tool=%s stage=%s error_type=%s elapsed_ms=%s request_id=%s",
             name, stage, type(exc).__name__, elapsed_ms, trace_id or "none",
         )
+        from services.workspace_project_service import WorkspaceProjectInProgress
+        if isinstance(exc, WorkspaceProjectInProgress):
+            return {
+                "tool": name,
+                "status": "unavailable",
+                "executed": False,
+                "stage": stage,
+                "error_code": "PROJECT_CREATION_IN_PROGRESS",
+                "reason": "idempotent_project_request_in_progress",
+                "message": "This project request is already being processed. Retry using the same request.",
+                "retryable": True,
+                "request_id": trace_id or None,
+            }
         return {
             "tool": name,
             "status": "failed",
