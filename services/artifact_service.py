@@ -264,12 +264,13 @@ def register_artifact(
         "download_expires_at": int(time.time()) + 86400,
     }
     _atomic_json(folder / (artifact_id + ".artifact.json"), manifest)
-    # Connected users get an asynchronous Canva import job; local exports remain usable if Canva is unavailable.
-    try:
-        from services.canva_service import auto_import_artifact
-        auto_import_artifact(owner_id, artifact_id)
-    except Exception:
-        pass
+    # User imports stay in the native Files Library. External Canva import is not automatic.
+    if source != "uploaded":
+        try:
+            from services.canva_service import auto_import_artifact
+            auto_import_artifact(owner_id, artifact_id)
+        except Exception:
+            pass
     return _serialize(owner_id, _load_manifest(owner_id, artifact_id))
 
 
@@ -612,11 +613,12 @@ def register_artifact_version(
         "download_expires_at": int(time.time()) + 86400,
     })
     _atomic_json(_manifest_path(owner_id, artifact_id), manifest)
-    try:
-        from services.canva_service import auto_import_artifact
-        auto_import_artifact(owner_id, artifact_id)
-    except Exception:
-        pass
+    if not allow_user_editing:
+        try:
+            from services.canva_service import auto_import_artifact
+            auto_import_artifact(owner_id, artifact_id)
+        except Exception:
+            pass
     return _serialize(owner_id, _load_manifest(owner_id, artifact_id))
 
 
