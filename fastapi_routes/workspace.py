@@ -228,6 +228,11 @@ _EXPORT_EXTENSIONS = {
     "rb": ("code", None, "ruby", None),
     "swift": ("code", None, "swift", None),
     "kt": ("code", None, "kotlin", None),
+    "xml": ("code", None, "xml", None),
+    "yaml": ("code", None, "yaml", None),
+    "yml": ("code", None, "yaml", None),
+    "toml": ("code", None, "toml", None),
+    "ini": ("code", None, "ini", None),
 }
 _UNSUPPORTED_EXPORT_EXTENSIONS = {"doc", "xls", "ppt", "odt", "ods", "odp", "rtf", "gif", "mp4", "zip", "7z"}
 
@@ -247,7 +252,7 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
     extension = str(match.group(1) or "").lower() if match else ""
     if not extension:
         named = re.search(
-            r"\b(pptx|docx|xlsx|csv|markdown|md|txt|pdf|png|jpe?g|svg|jsx|tsx|typescript|javascript|python|json|html|css|sql|bash|shell|golang|rust|java|cpp|csharp|php|ruby|swift|kotlin|odt|ods|odp|rtf|gif|mp4|zip)\b",
+            r"\b(pptx|docx|xlsx|csv|markdown|md|txt|pdf|png|jpe?g|svg|jsx|tsx|typescript|javascript|python|json|html|css|sql|bash|shell|golang|rust|java|cpp|csharp|php|ruby|swift|kotlin|doc|xls|ppt|odt|ods|odp|rtf|gif|mp4|zip)\b",
             text,
             re.IGNORECASE,
         )
@@ -296,6 +301,17 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
         if image_format:
             body.image_options = {**body.image_options, "output_format": image_format}
         return
+
+    if extension:
+        raise HTTPException(
+            status_code=415,
+            detail={
+                "code": "EXPORT_FORMAT_NOT_SUPPORTED",
+                "extension": "." + extension,
+                "message": "RevelaAI does not have a generator for this file extension. No alternative extension was substituted.",
+                "supported_extensions": sorted(set(_EXPORT_EXTENSIONS)),
+            },
+        )
 
     # Named format requests without an extension use the same canonical renderers.
     if not has_explicit_format and body.format == "word":
