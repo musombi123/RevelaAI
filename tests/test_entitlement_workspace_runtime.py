@@ -22,6 +22,7 @@ class FakeResponse:
 
 
 def test_entitlement_retries_transient_gateway_response_and_then_allows(monkeypatch):
+    monkeypatch.delenv("REVELACODE_BACKEND_URL", raising=False)
     monkeypatch.setattr(revenue_entitlements, "REVELACODE_BACKEND_URL", "https://backend.example")
     monkeypatch.setenv("REVELAAI_ENTITLEMENT_MAX_RETRIES", "2")
     monkeypatch.setattr(revenue_entitlements.time, "sleep", lambda _delay: None)
@@ -334,3 +335,37 @@ def test_gemini_automation_gate_preserves_denial_and_service_outage_codes(monkey
     assert unavailable_result["status"] == "unavailable"
     assert unavailable_result["error_code"] == "ENTITLEMENT_VERIFICATION_UNAVAILABLE"
     assert unavailable_result["retryable"] is True
+
+
+def test_workspace_quota_limit_is_blocked_without_retry_recommendation(monkeypatch):
+    from ai import workspace_tool_adapters as adapter
+    from fastapi import HTTPException
+    from fastapi_routes import productivity
+
+    allowed = {"success": True, "allowed": True, "tier": "trial"}
+    monkeypatch.setattr(
+        "services.revenue_entitlements.check_entitlement",
+        lambda *_args, **_kwargs: (allowed, None),
+    )
+    monkeypatch.setattr(
+        productivity,
+        "_enforce_limit",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(HTTPException(
+            status_code=429,
+            detail={"code": "DAILY_TOOL_QUOTA_REACHED", "message": "Daily quota used."},
+        )),
+    )
+    monkeypatch.setattr(productivity, "_record", lambda *_args, **_kwargs: None)
+
+    result = adapter._dispatch_workspace_tool(
+        "revelaai_create_web_project",
+        {"title": "Quota test", "files": [{"path": "index.html", "content": "<h1>Quota</h1>"}]},
+        user_id="user-1",
+        authorization="Bearer signed-token",
+        request_id="quota-request",
+    )
+
+    assert result["status"] == "blocked"
+    assert result["error_code"] == "DAILY_TOOL_QUOTA_REACHED"
+    assert result["retryable"] is False
+    assert result["stage"] == "quota_enforcement"
