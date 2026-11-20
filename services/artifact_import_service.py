@@ -65,6 +65,11 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
     document = Document(io.BytesIO(content))
     sections: list[dict[str, Any]] = []
     current = {"heading": "", "level": 1, "paragraphs": [], "tables": []}
+    native_editable = len(document.paragraphs) <= 2_000
+    if not native_editable:
+        native_warnings = ["The document exceeds the 2,000-paragraph native editor limit. The original is preserved in read-only mode."]
+    else:
+        native_warnings = []
     for paragraph in document.paragraphs[:2_000]:
         value = _bounded_text(paragraph.text, 12_000)
         if not value.strip():
@@ -89,7 +94,29 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
         sections = [{"heading": "", "level": 1, "paragraphs": [], "tables": []}]
 
     images_present = bool(getattr(document, "inline_shapes", []))
+    if images_present:
+        native_editable = False
+        native_warnings.append("Embedded pictures are preserved in the original file but are not yet round-tripped by the native editor.")
+    if len(document.tables) > 80:
+        native_editable = False
+        native_warnings.append("The document contains more than 80 tables. The original is preserved in read-only mode.")
+    for section in document.sections:
+        if any(
+            paragraph.text.strip()
+            for region in (section.header, section.footer, section.first_page_header, section.first_page_footer, section.even_page_header, section.even_page_footer)
+            for paragraph in region.paragraphs
+        ):
+            native_editable = False
+            native_warnings.append("Header or footer content is not represented in the native document editor. The original is preserved in read-only mode.")
+            break
+        if any(region.tables for region in (section.header, section.footer, section.first_page_header, section.first_page_footer, section.even_page_header, section.even_page_footer)):
+            native_editable = False
+            native_warnings.append("Header or footer tables are not represented in the native document editor. The original is preserved in read-only mode.")
+            break
     for table in document.tables[:80]:
+        if len(table.rows) > 500 or any(len(row.cells) > 20 for row in table.rows[:500]):
+            native_editable = False
+            native_warnings.append("A table exceeds the native editor's 500-row or 20-column limit. The original is preserved in read-only mode.")
         rows = []
         for row in table.rows[:500]:
             rows.append([_bounded_text(cell.text, 1_000) for cell in row.cells[:20]])
@@ -104,16 +131,16 @@ def _import_docx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
             })
     payload = {"title": Path("Imported document").stem, "sections": sections[:80], "document_style": "standard", "official_metadata": {}}
     warnings = [
-        "The native editor preserves text and simple tables. Advanced Word styles, section layouts, headers, footers, tracked changes and embedded objects remain in the original file and may not round-trip.",
+        "The native editor preserves paragraph text and simple tables, not the full original Word layout or styling.",
+        *native_warnings,
     ]
-    if images_present:
-        warnings.append("Embedded pictures are preserved in the original file but are not yet round-tripped by the native editor. Saving a text-only working copy will not retain them.")
     preview = {
         "type": "document",
         "sections": sections[:80],
         "images_embedded": 1 if images_present else 0,
+        "native_editable": native_editable,
         "compatibility": {
-            "level": "partial",
+            "level": "partial" if native_editable else "read_only",
             "warnings": warnings,
         },
     }
@@ -190,7 +217,13 @@ def _import_pptx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
     presentation = Presentation(io.BytesIO(content))
     slides = []
     has_media = False
+    has_unrepresented_shapes = False
     truncated_bullets = False
+    native_editable = len(presentation.slides) <= _MAX_SLIDES
+    if not native_editable:
+        warnings = [f"Presentations with more than {_MAX_SLIDES} slides are preview-only in the native editor."]
+    else:
+        warnings = []
     for slide in list(presentation.slides)[:_MAX_SLIDES]:
         title = ""
         subtitle = ""
@@ -198,7 +231,11 @@ def _import_pptx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
         for shape in slide.shapes:
             if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
                 has_media = True
+                native_editable = False
                 continue
+            if shape.shape_type != MSO_SHAPE_TYPE.PLACEHOLDER:
+                has_unrepresented_shapes = True
+                native_editable = False
             if not getattr(shape, "has_text_frame", False):
                 continue
             text = _bounded_text(shape.text, 4_000).strip()
@@ -221,12 +258,22 @@ def _import_pptx(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
         slides.append({"title": title[:180], "subtitle": subtitle[:250], "bullets": bullets[:12], "notes": ""})
     if not slides:
         slides = [{"title": "Imported presentation", "subtitle": "", "bullets": [], "notes": ""}]
-    warnings = ["Embedded images and advanced slide layouts are retained in the original but are not round-tripped by the native editor."] if has_media else []
-    warnings.append("Animations, transitions, charts, SmartArt, master layouts and speaker notes may not be represented in the native slide model.")
+    if has_media:
+        warnings.append("Embedded pictures are preserved in the original but cannot yet be safely round-tripped by the native slide editor.")
+    if has_unrepresented_shapes:
+        warnings.append("This presentation contains custom shapes, text boxes, charts or other layout elements that the native editor cannot preserve. The original is available in read-only mode.")
     if truncated_bullets:
-        warnings.append("Only the first 12 bullet lines per slide are available in the native editor. The original presentation is preserved in the Library.")
+        warnings.append("Only the first 12 bullet lines per slide are represented. The original presentation is preserved in read-only mode.")
+        native_editable = False
+    warnings.append("Animations, transitions, charts, SmartArt, master layouts and speaker notes may not be represented in the native slide model.")
     payload = {"title": "Imported presentation", "slides": slides}
-    preview = {"type": "slides", "slides": slides, "images_embedded": 1 if has_media else 0, "compatibility": {"level": "partial", "warnings": warnings}}
+    preview = {
+        "type": "slides",
+        "slides": slides,
+        "images_embedded": 1 if has_media else 0,
+        "native_editable": native_editable,
+        "compatibility": {"level": "partial" if native_editable else "read_only", "warnings": warnings},
+    }
     return payload, preview
 
 
@@ -234,18 +281,30 @@ def _import_csv(content: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
     text = content.decode("utf-8-sig")
     reader = csv.reader(io.StringIO(text, newline=""))
     rows = []
+    truncated = False
+    warnings = []
     for row in reader:
         if len(rows) >= _MAX_ROWS + 1:
+            truncated = True
+            warnings.append("This CSV exceeds the 5,000-row native editor limit. The original is preserved in read-only mode.")
             break
         if len(row) > _MAX_COLUMNS:
-            raise ValueError(f"CSV files may contain no more than {_MAX_COLUMNS} columns.")
+            truncated = True
+            warnings.append(f"This CSV exceeds the {_MAX_COLUMNS}-column native editor limit. The original is preserved in read-only mode.")
+            break
         rows.append([cell[:2_000] for cell in row])
     if not rows:
         rows = [[]]
     headers = rows[0]
     body = rows[1:]
     payload = {"title": "Imported CSV", "headers": headers, "rows": body}
-    preview = {"type": "table", "headers": headers[:20], "rows": body[:30], "compatibility": {"level": "editable", "warnings": []}}
+    preview = {
+        "type": "table",
+        "headers": headers[:20],
+        "rows": body[:30],
+        "native_editable": not truncated,
+        "compatibility": {"level": "read_only" if truncated else "editable", "warnings": warnings},
+    }
     return payload, preview
 
 
@@ -259,6 +318,8 @@ def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, 
     if extension == ".docx":
         kind = "document"
         payload, details = _import_docx(content)
+        if details.pop("native_editable", True) is False:
+            payload = None
         preview.update(details)
     elif extension == ".xlsx":
         kind = "spreadsheet"
@@ -270,17 +331,34 @@ def build_import_preview(filename: str, content: bytes) -> tuple[str, dict[str, 
     elif extension == ".pptx":
         kind = "slide_deck"
         payload, details = _import_pptx(content)
+        if details.pop("native_editable", True) is False:
+            payload = None
         preview.update(details)
     elif extension == ".csv":
         kind = "spreadsheet"
         payload, details = _import_csv(content)
+        if details.pop("native_editable", True) is False:
+            payload = None
         preview.update(details)
-        payload = {"title": payload["title"], "sheets": [{"name": "Sheet1", "headers": payload["headers"], "rows": payload["rows"]}]}
+        if payload is not None:
+            payload = {"title": payload["title"], "sheets": [{"name": "Sheet1", "headers": payload["headers"], "rows": payload["rows"]}]}
     elif extension in {".txt", ".md"}:
-        text = content.decode("utf-8-sig")[:_MAX_TEXT_CHARS]
+        decoded_text = content.decode("utf-8-sig")
         kind = "document"
-        payload = {"title": Path(filename).stem[:180], "sections": _sections_from_text(text, markdown=extension == ".md"), "document_style": "standard", "official_metadata": {}}
-        preview.update({"type": "document", "sections": payload["sections"], "compatibility": {"level": "editable", "warnings": []}})
+        if len(decoded_text.encode("utf-8")) > _MAX_TEXT_CHARS:
+            payload = None
+            preview.update({
+                "type": "document",
+                "extracted_text": decoded_text[:20_000],
+                "compatibility": {
+                    "level": "read_only",
+                    "warnings": ["This text file exceeds the 400 KB native editor limit. The original is preserved for download."],
+                },
+            })
+        else:
+            text = decoded_text
+            payload = {"title": Path(filename).stem[:180], "sections": _sections_from_text(text, markdown=extension == ".md"), "document_style": "standard", "official_metadata": {}}
+            preview.update({"type": "document", "sections": payload["sections"], "compatibility": {"level": "editable", "warnings": []}})
     elif extension in _CODE_EXTENSIONS:
         source = content.decode("utf-8-sig")
         kind = "code"
