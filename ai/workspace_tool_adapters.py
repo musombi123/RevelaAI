@@ -656,7 +656,7 @@ def _dispatch_workspace_tool(
             "error_code": code,
             "reason": "workspace_quota_or_control_gate",
             "message": str(detail.get("message") or (detail if isinstance(exc.detail, str) else "The workspace allowance or platform control did not permit this operation.")),
-            "retryable": exc.status_code == 429 or exc.status_code >= 500,
+            "retryable": exc.status_code >= 500,
             "request_id": trace_id or None,
         }
     except Exception as exc:
