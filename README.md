@@ -231,3 +231,8 @@ RevelaAI includes a local-first Field Kit under portable/. It provides standard-
 - Automated tests/package: .github/workflows/portable-fieldkit.yml
 
 The Field Kit does not change source evidence, execute inspected files, perform arbitrary network scans, or upload local data. Inventory hashing is not a forensic disk image. Specialist applications such as Ghidra, ddrescue, Autopsy, Volatility, Wireshark, JADX, Semgrep and Trivy remain separate upstream tools and must be independently installed/verified. This USB edition is an offline utility layer, not a full offline clone of cloud RevelaAI, Genesis, Infinite Mind or paid model providers.
+
+
+## Production workspace tools and local project agent
+
+See [RevelaAI tool runtime and local workspace](docs/REVELAAI_TOOL_RUNTIME_AND_LOCAL_WORKSPACE.md) for native Gemini function routing, filesystem-backed exports, signed web previews, Flux image generation, local folder indexing, restricted terminal commands, and the persistent-disk configuration required for durable Render artifacts.
