@@ -553,7 +553,7 @@ def _record_usage_and_audit(user_id: str, tool_name: str, status: str, latency_m
             _mark("core_meter", "record_usage", "degraded")
 
 
-def _dispatch_gemini_tool_impl(name: str, arguments: dict[str, Any], *, user_id: str | None, authorization: str = "") -> dict[str, Any]:
+def _dispatch_gemini_tool_impl(name: str, arguments: dict[str, Any], *, user_id: str | None, authorization: str = "", request_id: str = "") -> dict[str, Any]:
     """Dispatch one Gemini function call through the named owning core."""
     started = time.monotonic()
     tool_name = str(name or "").strip()
@@ -583,7 +583,7 @@ def _dispatch_gemini_tool_impl(name: str, arguments: dict[str, Any], *, user_id:
 
         if tool_name in {item["name"] for item in WORKSPACE_TOOL_DECLARATIONS}:
             outcome = _dispatch_workspace_tool(
-                tool_name, args, user_id=user_id, authorization=authorization
+                tool_name, args, user_id=user_id, authorization=authorization, request_id=request_id
             )
             _mark("workspace_runtime", tool_name, str(outcome.get("status") or "unknown"))
             return outcome
@@ -841,7 +841,7 @@ def mark_core_usage(core: str, operation: str, status: str = "success") -> None:
         _mark(core, operation, status)
 
 
-def dispatch_gemini_tool(name: str, arguments: dict[str, Any], *, user_id: str | None, authorization: str = "") -> dict[str, Any]:
+def dispatch_gemini_tool(name: str, arguments: dict[str, Any], *, user_id: str | None, authorization: str = "", request_id: str = "") -> dict[str, Any]:
     """Dispatch, then meter and audit the actual outcome without logging payloads."""
     started = time.monotonic()
     try:
@@ -869,7 +869,7 @@ def dispatch_gemini_tool(name: str, arguments: dict[str, Any], *, user_id: str |
                 "side_effects_allowed": guardian_plan.execution.get("side_effects_allowed") is True,
             }
         outcome = _dispatch_gemini_tool_impl(
-            name, arguments, user_id=user_id, authorization=authorization
+            name, arguments, user_id=user_id, authorization=authorization, request_id=request_id
         )
     except (TypeError, ValueError):
         guardian_telemetry = {
