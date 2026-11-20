@@ -280,7 +280,7 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
                 text,
                 re.IGNORECASE,
             ) else "document"
-        if not has_explicit_task and body.task == "auto":
+        if body.task == "auto":
             body.task = task
         if format_name and not has_explicit_format and body.format == "word":
             body.format = format_name
@@ -312,6 +312,8 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
 
 def _task_for(body: WorkspaceExecuteInput) -> str:
     _infer_export_settings(body)
+    if body.task != "auto":
+        return body.task
     if body.format in {"word", "pdf", "powerpoint", "spreadsheet", "csv", "markdown", "text"}:
         if body.format == "pdf" and re.search(
             r"\b(?:create|generate|design|draw)\b[\s\S]{0,50}\b(?:image|poster|flyer|graphic|photo|picture)\b",
@@ -320,8 +322,6 @@ def _task_for(body: WorkspaceExecuteInput) -> str:
         ):
             return "image"
         return "document"
-    if body.task != "auto":
-        return body.task
     text = body.prompt.lower()
     if body.format == "powerpoint":
         return "document"
@@ -795,19 +795,42 @@ def _image_entitlement(request: Request):
 
 def _document_task(body: WorkspaceExecuteInput, user_id: str, request: Request) -> dict[str, Any]:
     title = _safe_title(body, "RevelaAI Document")
-    if body.format == "markdown":
+    if body.format in {"markdown", "text"}:
         if body.embedded_images:
-            raise HTTPException(status_code=422, detail="Embedded images are supported in Word, PDF and PowerPoint files, not Markdown exports.")
+            raise HTTPException(status_code=422, detail="Embedded images are supported in Word, PDF and PowerPoint files, not plain-text or Markdown exports.")
+        if body.format == "markdown":
+            generation_prompt = (
+                body.prompt
+                + "\\n\\nReturn a complete, polished Markdown file. Use appropriate headings, lists and tables. "
+                + "Return only Markdown source, without a conversational preamble or code fence."
+            )
+            extension, mime_type = ".md", "text/markdown"
+        else:
+            generation_prompt = (
+                body.prompt
+                + "\\n\\nReturn the complete requested content as plain UTF-8 text. "
+                + "Do not use Markdown headings, code fences, HTML tags or a conversational preamble. "
+                + "Use plain-text headings and line breaks only where useful."
+            )
+            extension, mime_type = ".txt", "text/plain"
         generated, provider = _guardian_model_text(
-            body.prompt, source_id="workspace-markdown", source_content=body.prompt,
-            source_kind="document", filename="workspace-markdown.txt",
+            generation_prompt, source_id="workspace-" + body.format,
+            source_content=body.prompt, source_kind="document",
+            filename="workspace-" + body.format + ".txt",
         )
         artifact = _write_artifact(
-            user_id, generated.encode("utf-8"), re.sub(r"[^A-Za-z0-9._-]+", "-", title)[:70] + ".md",
-            "text/markdown", preview={"type": "markdown", "characters": len(generated)},
+            user_id, generated.encode("utf-8"),
+            re.sub(r"[^A-Za-z0-9._-]+", "-", title)[:70] + extension,
+            mime_type, preview={"type": body.format, "characters": len(generated)},
         )
-        return {"task": "document", "format": "markdown", "content": generated,
-                "artifact": _download_url(request, artifact), "provider": provider}
+        selected = _download_url(request, artifact)
+        if not str(selected.get("filename") or "").lower().endswith(extension):
+            raise HTTPException(status_code=502, detail={"code": "EXPORT_FILE_VERIFICATION_FAILED", "message": "The requested text export did not return the correct file extension."})
+        return {
+            "task": "document", "format": body.format, "artifact": selected,
+            "provider": provider,
+            "verification": {"file_created": True, "artifact_format": extension.lstrip("."), "source_executed": False},
+        }
 
     if body.format in {"word", "pdf"}:
         official = _is_official_document(body)
@@ -1071,14 +1094,16 @@ def _image_task(body: WorkspaceExecuteInput, user_id: str, request: Request, *, 
     asset = generate_image_asset(
         prompt, image_options=options, request_base_url=str(request.base_url).rstrip("/"),
     )
+    requested_image_format = str(options.get("output_format") or "png").lower()
     artifact = _absolute_artifact(request, register_image_asset(
         user_id, asset, str(body.title or body.prompt or "RevelaAI image")[:180],
+        preferred_format=requested_image_format,
     ))
     _record(user_id, "image_generation", request.headers.get("X-Country", "GLOBAL"), started, True)
     return {
         "task": "promotion" if promotion else "image",
         "artifact": artifact,
-        "image": {"url": artifact.get("download_url"), "format": asset["asset_type"],
+        "image": {"url": artifact.get("download_url"), "format": requested_image_format,
                   "width": asset["width"], "height": asset["height"],
                   "aspect_ratio": asset["aspect_ratio"]},
         "downloads": asset.get("downloads", {}),
