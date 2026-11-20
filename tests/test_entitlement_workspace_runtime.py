@@ -81,7 +81,7 @@ def test_entitlement_outage_retries_with_bounded_attempts_and_fails_closed(monke
 
     monkeypatch.setattr(revenue_entitlements.requests, "get", unavailable)
     value, error = revenue_entitlements.check_entitlement(
-        "Bearer signed-token", hub="smart_ai", feature="advanced_ai"
+        "Bearer signed-token", hub="smart_ai", feature="advanced_ai", request_id="outage-123"
     )
 
     assert value is None
@@ -91,6 +91,7 @@ def test_entitlement_outage_retries_with_bounded_attempts_and_fails_closed(monke
     assert body["error_code"] == "ENTITLEMENT_VERIFICATION_UNAVAILABLE"
     assert body["stage"] == "entitlement_verification"
     assert body["attempts"] == 3
+    assert body["request_id"] == "outage-123"
     assert len(calls) == 3
 
 
