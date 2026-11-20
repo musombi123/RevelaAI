@@ -7,6 +7,7 @@ Every privileged adapter keeps its owning Core/Guardian authorization boundary.
 from __future__ import annotations
 
 import importlib.util
+import logging
 import json
 import os
 import re
@@ -20,6 +21,8 @@ from ai.usect_zero_tools import TOOL_CATALOG as ZERO_TOOL_CATALOG, execute_tool 
 from ai.tool_registry import _gemini_schema_subset
 from ai.context_guardian_adapters import prepare_tool_workload
 from ai.workspace_tool_adapters import WORKSPACE_TOOL_DECLARATIONS, required_tool_names, _dispatch_workspace_tool
+
+logger = logging.getLogger("revelaai.gemini_tool_gateway")
 
 MAX_TOOL_CALLS_PER_TURN = 3
 MAX_ARGUMENT_BYTES = 24_000
@@ -898,7 +901,8 @@ def dispatch_gemini_tool(name: str, arguments: dict[str, Any], *, user_id: str |
     outcome["context_processing"] = guardian_telemetry
     status = str(outcome.get("status") or "blocked")
     result = outcome.get("result") if isinstance(outcome.get("result"), dict) else {}
-    object_id = str(result.get("build_id") or result.get("proposal_id") or result.get("plan_id") or "")
+    project_result = result.get("project") if isinstance(result.get("project"), dict) else {}
+    object_id = str(result.get("build_id") or result.get("proposal_id") or result.get("plan_id") or project_result.get("project_id") or "")
     _record_usage_and_audit(
         str(user_id or ""), str(name or ""), status,
         int((time.monotonic() - started) * 1000), object_id=object_id
