@@ -46,6 +46,18 @@ _COUNTRY_TZ = {
     "GB": "Europe/London", "US": "America/New_York", "CA": "America/Toronto",
     "IN": "Asia/Kolkata", "JP": "Asia/Tokyo", "AU": "Australia/Sydney",
 }
+_CITY_COUNTRY = {
+    "nairobi": ("KE", "Africa/Nairobi"), "mombasa": ("KE", "Africa/Nairobi"),
+    "kisumu": ("KE", "Africa/Nairobi"), "nakuru": ("KE", "Africa/Nairobi"),
+    "eldoret": ("KE", "Africa/Nairobi"), "kampala": ("UG", "Africa/Kampala"),
+    "entebbe": ("UG", "Africa/Kampala"), "dar es salaam": ("TZ", "Africa/Dar_es_Salaam"),
+    "arusha": ("TZ", "Africa/Dar_es_Salaam"), "kigali": ("RW", "Africa/Kigali"),
+    "johannesburg": ("ZA", "Africa/Johannesburg"), "cape town": ("ZA", "Africa/Johannesburg"),
+    "lagos": ("NG", "Africa/Lagos"), "abuja": ("NG", "Africa/Lagos"),
+    "london": ("GB", "Europe/London"), "new york": ("US", "America/New_York"),
+    "toronto": ("CA", "America/Toronto"), "delhi": ("IN", "Asia/Kolkata"),
+    "tokyo": ("JP", "Asia/Tokyo"), "sydney": ("AU", "Australia/Sydney"),
+}
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -105,8 +117,14 @@ def resolve_research_location(
             if candidate_code == "GLOBAL":
                 explicit_city = candidate
 
+    city_key = explicit_city.casefold()
+    known_city = _CITY_COUNTRY.get(city_key)
     if explicit_country:
         resolved_country = explicit_country
+        source = "explicit_query"
+        confidence = "high"
+    elif known_city:
+        resolved_country = known_city[0]
         source = "explicit_query"
         confidence = "high"
     elif supplied.get("country_code") or supplied.get("country"):
@@ -128,7 +146,9 @@ def resolve_research_location(
     if explicit_city and not supplied:
         source = "explicit_query"
         confidence = "high"
-    tz = _valid_timezone(supplied.get("timezone") or timezone_name) or _COUNTRY_TZ.get(resolved_country, "UTC")
+    tz = _valid_timezone(supplied.get("timezone") or timezone_name) or (
+        known_city[1] if known_city else _COUNTRY_TZ.get(resolved_country, "UTC")
+    )
     relative = bool(_RELATIVE_LOCATION.search(str(query or "")))
     needs_location = relative and not (city or region or resolved_country != "GLOBAL")
     coords = None
@@ -205,6 +225,25 @@ def parse_publication_date(value: Any) -> datetime | None:
                         break
                     except ValueError:
                         continue
+    if dt is None:
+        relative = re.fullmatch(r"\s*(\d+)\s*(minutes?|mins?|hours?|hrs?|days?|weeks?)\s+ago\s*", str(value or ""), re.I)
+        if relative:
+            amount = int(relative.group(1))
+            unit = relative.group(2).lower()
+            delta = timedelta(
+                minutes=amount if unit.startswith(("minute", "min")) else 0,
+                hours=amount if unit.startswith(("hour", "hr")) else 0,
+                days=amount if unit.startswith("day") else 0,
+                weeks=amount if unit.startswith("week") else 0,
+            )
+            return (_now() - delta).astimezone(timezone.utc)
+        token = str(value or "").strip()
+        for fmt in ("%Y%m%dT%H%M%SZ", "%Y%m%dT%H%M%S", "%b %d, %Y", "%B %d, %Y"):
+            try:
+                dt = datetime.strptime(token, fmt)
+                break
+            except ValueError:
+                continue
     if dt is None:
         return None
     if dt.tzinfo is None:
@@ -321,7 +360,7 @@ def _serpapi(query: str, country: str, news: bool, limit: int) -> list[dict]:
         out_item = _source(item.get("title"), item.get("link") or item.get("redirect_link"),
                            item.get("snippet") or item.get("description"), "serpapi",
                            (item.get("source") or {}).get("name") if isinstance(item.get("source"), dict) else item.get("source"),
-                           item.get("date"), item.get("date"), item.get("author"), country,
+                           item.get("date"), None, item.get("author"), "GLOBAL",
                            _country_language(country))
         if out_item:
             out.append(out_item)
@@ -347,8 +386,8 @@ def _brave(query: str, country: str, news: bool, limit: int, freshness: str) -> 
         out_item = _source(item.get("title"), item.get("url"), item.get("description"),
                            "brave_news" if news else "brave_web", meta.get("hostname"),
                            item.get("page_age") or item.get("age") or item.get("published"),
-                           item.get("page_age") or item.get("updated"), item.get("author"),
-                           country, _country_language(country))
+                           None, item.get("author"),
+                           "GLOBAL", _country_language(country))
         if out_item:
             out.append(out_item)
     return out
@@ -358,7 +397,8 @@ def _bing(query: str, country: str, news: bool, limit: int, freshness: str) -> l
     if not key:
         return []
     endpoint = "https://api.bing.microsoft.com/v7.0/news/search" if news else "https://api.bing.microsoft.com/v7.0/search"
-    params = {"q": query, "count": min(limit, 50), "mkt": (country if country != "GLOBAL" else "en-US")}
+    params = {"q": query, "count": min(limit, 50),
+              "mkt": (f"{_country_language(country)}-{country}" if country != "GLOBAL" else "en-US")}
     if news:
         params["sortBy"] = "Date"
     if freshness:
@@ -372,7 +412,7 @@ def _bing(query: str, country: str, news: bool, limit: int, freshness: str) -> l
         out_item = _source(item.get("name"), item.get("url"), item.get("description"),
                            "bing_news" if news else "bing_web",
                            (item.get("provider") or [{}])[0].get("name") if isinstance(item.get("provider"), list) and item.get("provider") else "",
-                           item.get("datePublished"), item.get("datePublished"), None, country, "en")
+                           item.get("datePublished"), None, None, "GLOBAL", "en")
         if out_item:
             out.append(out_item)
     return out
@@ -397,7 +437,7 @@ def _google_cse(query: str, country: str, news: bool, limit: int, freshness: str
         out_item = _source(item.get("title"), item.get("link"), item.get("snippet"), "google_cse",
                            urlparse(str(item.get("link") or "")).hostname,
                            metatags.get("article:published_time") or metatags.get("og:published_time"),
-                           metatags.get("article:modified_time"), None, country, _country_language(country))
+                           metatags.get("article:modified_time"), None, "GLOBAL", _country_language(country))
         if out_item:
             out.append(out_item)
     return out
@@ -435,7 +475,7 @@ def _google_news_rss(query: str, country: str, lang: str, limit: int) -> list[di
         published = item.get("published") or item.get("updated")
         out_item = _source(item.get("title"), item.get("link"), item.get("summary") or item.get("description"),
                            "google_news_rss", item.get("source", {}).get("title") if isinstance(item.get("source"), dict) else "Google News",
-                           published, item.get("updated"), None, country, language)
+                           published, item.get("updated"), None, "GLOBAL", language)
         if out_item:
             out.append(out_item)
     return out
@@ -736,8 +776,18 @@ def run_deep_research(
     progress.append({"stage": "searching_news_and_web", "status": "completed",
                      "queries_executed": len(first_batch), "provider_calls": len(attempted)})
     preliminary = _dedupe(all_raw)
-    # A second targeted pass is real adaptive retrieval, not a static animation.
-    if len(preliminary) < 3 and len(plan["queries"]) > len(first_batch):
+    initial_qualified = [
+        item for item in preliminary
+        if _relevance(item, plan["topic"]) >= 0.08
+        and _window_status(item, window, _now())[1]
+    ]
+    # Expand on evidence quality, not URL count alone: weak relevance, missing
+    # dates in a strict window, or a single narrow source set trigger another pass.
+    initial_domains = {
+        (urlparse(str(item.get("url") or "")).hostname or "").lower()
+        for item in initial_qualified
+    }
+    if (len(initial_qualified) < 3 or len(initial_domains) < 2) and len(plan["queries"]) > len(first_batch):
         remaining = plan["queries"][len(first_batch):]
         raw2, errors2, attempted2 = _run_search_batch(remaining, location=resolved, news=True,
                                                        freshness=freshness, lang=lang, limit=min(max(3, limit), 10))
@@ -809,10 +859,11 @@ def run_deep_research(
     for item in qualified:
         item["verification_status"] = (
             "official_statement" if item["source_type"].startswith("official")
-            else "multiple_independent_sources" if len(domains) >= 2
-            else "single_source"
+            else "independently_published_unverified" if item.get("extraction_status") == "extracted"
+            else "search_result_unverified"
         )
-    enough = len(qualified) >= 2 and any(x.get("extraction_status") == "extracted" for x in qualified)
+    inspected_count = sum(1 for item in qualified if item.get("extraction_status") == "extracted")
+    enough = len(qualified) >= 2 and len(domains) >= 2 and inspected_count >= 1
     provider_names = sorted({str(x.get("provider") or "") for x in qualified if x.get("provider")})
     provider_failures = sorted({x["provider"] for x in all_errors if x.get("provider")})
     duration_ms = int((_now() - started).total_seconds() * 1000)
@@ -826,7 +877,7 @@ def run_deep_research(
         "available": bool(qualified),
         "runtime_available": True,
         "runtime_status": "connected",
-        "status": "sufficient_evidence" if enough else "partial_evidence" if qualified else "no_evidence",
+        "status": "sufficient_source_coverage" if enough else "partial_evidence" if qualified else "no_evidence",
         "research_executed": bool(all_attempted),
         "research_complete": bool(qualified),
         "query": question,
@@ -849,8 +900,11 @@ def run_deep_research(
         "excluded_sources": excluded[:20],
         "progress": progress,
         "duration_ms": duration_ms,
-        "limitations": (["No source met the requested publication-time window and relevance checks."] if not qualified and window else
-                        ["Some pages could not be inspected; provider snippets are not equivalent to original-page verification."] if any(x.get("extraction_status") != "extracted" for x in qualified) else []),
+        "limitations": (
+            ["No source met the requested publication-time window and relevance checks."] if not qualified and window else
+            ["Some pages could not be inspected; provider snippets are not equivalent to original-page verification."] if any(x.get("extraction_status") != "extracted" for x in qualified) else
+            ["Sources were independently published across multiple domains, but claim-level corroboration still requires synthesis against the inspected passages."]
+        ),
         "cache": "miss",
     }
     if qualified:
