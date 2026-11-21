@@ -11,7 +11,7 @@ def clear_zero_configuration(monkeypatch):
     for name in (
         "USECT_ZERO_URL",
         "USECT_ZERO_BASE_URL",
-        "USECT_ZERO_ADMIN_TOKEN",
+        "REVELAAI_CORE_SERVICE_TOKEN",
         "RENDER",
         "RENDER_SERVICE_ID",
         "RENDER_EXTERNAL_URL",
@@ -58,9 +58,28 @@ def test_legacy_enable_flag_does_not_control_runtime(monkeypatch):
     assert client.is_enabled() is True
 
 
-def test_admin_token_is_read_from_server_environment(monkeypatch):
-    monkeypatch.setenv("USECT_ZERO_ADMIN_TOKEN", "test-only-token")
-    assert client._admin_token() == "test-only-token"
+def test_first_party_gateway_scope_uses_shared_server_credential(monkeypatch):
+    monkeypatch.setenv("USECT_ZERO_URL", "http://zero.internal:8780")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "shared-revelaai-test-token")
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+        def iter_content(self, chunk_size):
+            yield b'{"status":"ok"}'
+        def close(self):
+            return None
+
+    def fake_request(method, url, **kwargs):
+        captured.update(kwargs)
+        return FakeResponse()
+
+    monkeypatch.setattr(client.requests, "request", fake_request)
+    reply = client.request_core("GET", "/v1/scan", gateway_scope="scan:read")
+    assert reply.status_code == 200
+    assert captured["headers"]["X-RevelaAI-Service-Token"] == "shared-revelaai-test-token"
+    assert captured["headers"]["X-RevelaAI-Tool-Scope"] == "scan:read"
+    assert "Authorization" not in captured["headers"]
 
 
 def test_connection_failure_is_reported_as_zero_unavailable(monkeypatch):
@@ -101,4 +120,4 @@ def test_device_token_is_forwarded_only_in_its_dedicated_header(monkeypatch):
     assert reply.status_code == 200
     assert captured["headers"]["X-Device-Token"] == "uzd_test-token"
     assert "Authorization" not in captured["headers"]
-    assert "X-Admin-Token" not in captured["headers"]
+    assert "X-RevelaAI-Service-Token" not in captured["headers"]
