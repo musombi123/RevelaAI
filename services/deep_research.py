@@ -592,9 +592,22 @@ def _source_category(source: dict) -> tuple[str, str]:
         return "official_government", "official_government_source"
     if host.endswith((".edu", ".ac.ke", ".ac.uk", ".edu.au", ".edu.in", ".ac.ug", ".ac.tz")):
         return "official_institution", "official_institutional_source"
+    if host in {"arxiv.org", "pubmed.ncbi.nlm.nih.gov", "europepmc.org", "openalex.org", "crossref.org", "semanticscholar.org"}:
+        return "academic_research", "academic_source"
     if source.get("provider") in {"google_news_rss", "gdelt", "brave_news", "bing_news", "serpapi"}:
         return "news", "independent_reporting"
     return "web", "unclassified"
+
+
+def _source_authority_hint(source_type: str) -> float:
+    # A ranking hint for source category only, never a statement about truth.
+    return {
+        "official_government": 0.90,
+        "official_institution": 0.82,
+        "academic_research": 0.78,
+        "news": 0.65,
+        "web": 0.40,
+    }.get(source_type, 0.25)
 
 def _relevance(source: dict, topic: str) -> float:
     tokens = {x for x in re.findall(r"[\wÀ-ÿ]+", topic.casefold()) if len(x) > 2}
@@ -771,11 +784,40 @@ def run_deep_research(
                 {"stage": "planning_queries", "status": "completed", "query_count": len(plan["queries"])}]
     all_raw, all_errors, all_attempted = [], [], []
     first_batch = plan["queries"][:min(4, len(plan["queries"]))]
-    raw, errors, attempted = _run_search_batch(first_batch, location=resolved, news=is_news or is_current,
-                                               freshness=freshness, lang=lang, limit=min(max(3, limit), 10))
-    all_raw.extend(raw); all_errors.extend(errors); all_attempted.extend(attempted)
-    progress.append({"stage": "searching_news_and_web", "status": "completed",
-                     "queries_executed": len(first_batch), "provider_calls": len(attempted)})
+    batch_limit = min(max(3, limit), 10)
+    if is_news or is_current:
+        raw, errors, attempted = _run_search_batch(
+            first_batch, location=resolved, news=True, freshness=freshness,
+            lang=lang, limit=batch_limit,
+        )
+        all_raw.extend(raw); all_errors.extend(errors); all_attempted.extend(attempted)
+        progress.append({
+            "stage": "searching_news", "status": "completed",
+            "queries_executed": len(first_batch), "provider_calls": len(attempted),
+        })
+
+        # Search the general web separately from news indexes so official
+        # institution pages and primary documents remain discoverable.
+        web_queries = first_batch[:min(3, len(first_batch))]
+        web_raw, web_errors, web_attempted = _run_search_batch(
+            web_queries, location=resolved, news=False, freshness=freshness,
+            lang=lang, limit=batch_limit,
+        )
+        all_raw.extend(web_raw); all_errors.extend(web_errors); all_attempted.extend(web_attempted)
+        progress.append({
+            "stage": "searching_general_web", "status": "completed",
+            "queries_executed": len(web_queries), "provider_calls": len(web_attempted),
+        })
+    else:
+        raw, errors, attempted = _run_search_batch(
+            first_batch, location=resolved, news=False, freshness=freshness,
+            lang=lang, limit=batch_limit,
+        )
+        all_raw.extend(raw); all_errors.extend(errors); all_attempted.extend(attempted)
+        progress.append({
+            "stage": "searching_general_web", "status": "completed",
+            "queries_executed": len(first_batch), "provider_calls": len(attempted),
+        })
     preliminary = _dedupe(all_raw)
     initial_qualified = [
         item for item in preliminary
@@ -790,11 +832,19 @@ def run_deep_research(
     }
     if (len(initial_qualified) < 3 or len(initial_domains) < 2) and len(plan["queries"]) > len(first_batch):
         remaining = plan["queries"][len(first_batch):]
-        raw2, errors2, attempted2 = _run_search_batch(remaining, location=resolved, news=True,
-                                                       freshness=freshness, lang=lang, limit=min(max(3, limit), 10))
+        raw2, errors2, attempted2 = _run_search_batch(
+            remaining, location=resolved, news=True,
+            freshness=freshness, lang=lang, limit=batch_limit,
+        )
         all_raw.extend(raw2); all_errors.extend(errors2); all_attempted.extend(attempted2)
+        raw3, errors3, attempted3 = _run_search_batch(
+            remaining[:min(3, len(remaining))], location=resolved, news=False,
+            freshness=freshness, lang=lang, limit=batch_limit,
+        )
+        all_raw.extend(raw3); all_errors.extend(errors3); all_attempted.extend(attempted3)
         progress.append({"stage": "expanding_research", "status": "completed",
-                         "reason": "initial source set was too small", "additional_queries": len(remaining)})
+                         "reason": "initial relevant source, date or domain coverage was insufficient",
+                         "additional_queries": len(remaining)})
     else:
         progress.append({"stage": "expanding_research", "status": "not_required"})
     progress.append({"stage": "examining_original_sources", "status": "running"})
@@ -821,6 +871,9 @@ def run_deep_research(
     progress.append({"stage": "examining_original_sources", "status": "completed",
                      "pages_inspected": sum(1 for item in enriched if item.get("extraction_status") == "extracted")})
 
+    # Apply canonical URL and title/content de-duplication again after page
+    # inspection, when pages may reveal their canonical targets.
+    enriched = _dedupe(enriched)
     now = _now()
     qualified, excluded = [], []
     for item in enriched:
@@ -836,6 +889,7 @@ def run_deep_research(
         item["source_type"], item["source_classification"] = _source_category(item)
         item["relevance_score"] = round(_relevance(item, plan["topic"]), 3)
         item["geographical_relevance"] = round(_geo_relevance(item, resolved), 3)
+        item["source_authority_hint"] = _source_authority_hint(item["source_type"])
         item["freshness_status"], keep = _window_status(item, window, now)
         item["verification_status"] = "unverified"
         item["content"] = str(item.get("content") or "")[:max(2000, int(os.getenv("REVELAAI_WEB_MAX_CHARS", "7000")))]
@@ -849,9 +903,10 @@ def run_deep_research(
                              "freshness_status": item["freshness_status"],
                              "reason": "outside_time_window_or_low_relevance"})
     qualified.sort(key=lambda x: (
-        x["relevance_score"] * 0.50 + x["geographical_relevance"] * 0.20 +
-        (0.20 if x["freshness_status"] in {"within_requested_window", "updated_within_window", "dated"} else 0) +
-        (0.10 if x["source_type"].startswith("official") else 0)
+        x["relevance_score"] * 0.45
+        + x["geographical_relevance"] * 0.20
+        + (0.20 if x["freshness_status"] in {"within_requested_window", "updated_within_window", "dated"} else 0)
+        + x["source_authority_hint"] * 0.15
     ), reverse=True)
     qualified = qualified[:MAX_SOURCES]
 
@@ -859,8 +914,8 @@ def run_deep_research(
     domains = {urlparse(str(x.get("url") or "")).hostname for x in qualified if urlparse(str(x.get("url") or "")).hostname}
     for item in qualified:
         item["verification_status"] = (
-            "official_statement" if item["source_type"].startswith("official")
-            else "independently_published_unverified" if item.get("extraction_status") == "extracted"
+            "official_source_unverified" if item["source_type"].startswith("official")
+            else "page_inspected_unverified" if item.get("extraction_status") == "extracted"
             else "search_result_unverified"
         )
     inspected_count = sum(1 for item in qualified if item.get("extraction_status") == "extracted")
@@ -880,7 +935,7 @@ def run_deep_research(
         "runtime_status": "connected",
         "status": "sufficient_source_coverage" if enough else "partial_evidence" if qualified else "no_evidence",
         "research_executed": bool(all_attempted),
-        "research_complete": bool(qualified),
+        "research_complete": bool(all_attempted),
         "query": question,
         "topic": plan["topic"],
         "research_plan": plan,
