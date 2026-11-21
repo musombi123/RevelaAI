@@ -551,3 +551,180 @@ def test_partial_provider_failures_are_reported_with_surviving_evidence(monkeypa
     assert result["source_count"] == 1
     assert "serpapi" in result["provider_failures"]
     assert result["status"] == "partial_evidence"
+
+
+def test_explicit_country_overrides_saved_city_region_and_timezone():
+    location = research.resolve_research_location(
+        "Research current university strike updates in Kenya",
+        location={
+            "city": "London",
+            "region": "Greater London",
+            "country": "United Kingdom",
+            "country_code": "GB",
+            "timezone": "Europe/London",
+            "source": "saved_preference",
+            "confidence": "high",
+        },
+    )
+    assert location["country"] == "KE"
+    assert location["country_name"] == "Kenya"
+    assert location["city"] == ""
+    assert location["region"] == ""
+    assert location["timezone"] == "Africa/Nairobi"
+    assert location["source"] == "explicit_query"
+
+
+def test_explicit_city_overrides_saved_timezone_and_coordinates():
+    location = research.resolve_research_location(
+        "Research university strike updates in Mombasa",
+        location={
+            "city": "London",
+            "country": "United Kingdom",
+            "timezone": "Europe/London",
+            "permission_granted": True,
+            "source": "browser_permission",
+            "latitude": 51.5072,
+            "longitude": -0.1276,
+        },
+    )
+    assert location["city"] == "Mombasa"
+    assert location["country"] == "KE"
+    assert location["timezone"] == "Africa/Nairobi"
+    assert location["coordinates"] is None
+
+
+def test_custom_date_range_uses_user_timezone_and_inclusive_end_date():
+    window = research.parse_time_window(
+        "Research reports 2026-11-20 to 2026-11-21",
+        timezone_name="Africa/Nairobi",
+    )
+    assert window is not None
+    assert window["label"] == "2026-11-20_to_2026-11-21"
+    assert window["timezone"] == "Africa/Nairobi"
+    assert window["start"].isoformat() == "2026-11-19T21:00:00+00:00"
+    assert window["end"] <= research._now()
+
+
+def test_invalid_custom_date_range_is_rejected():
+    assert research.parse_time_window(
+        "Reports between 2026-11-22 and 2026-11-20"
+    ) is None
+
+
+def test_gdelt_seen_timestamp_is_not_misclassified_as_publication_date(monkeypatch):
+    response = Mock()
+    response.json.return_value = {
+        "articles": [{
+            "title": "Old academic paper re-indexed today",
+            "url": "https://journals.example.org/old-strike-paper",
+            "domain": "journals.example.org",
+            "seendate": "20261121T090000Z",
+            "sourceCountry": "KE",
+            "language": "English",
+        }]
+    }
+    monkeypatch.setattr(research, "_request", lambda *args, **kwargs: response)
+    items = research._gdelt("university staff strike", "KE", "pd", 5)
+    assert len(items) == 1
+    assert items[0]["discovered_at"] == "20261121T090000Z"
+    assert items[0]["published_at"] is None
+    status, keep = research._window_status(
+        items[0],
+        research.parse_time_window("past 24 hours"),
+        research._now(),
+    )
+    assert status == "date_unknown_excluded"
+    assert keep is False
+
+
+def test_brave_news_adapter_reads_dedicated_news_result_payload(monkeypatch):
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "test-key")
+    response = Mock()
+    response.json.return_value = {
+        "type": "news",
+        "results": [{
+            "title": "University staff strike enters second day",
+            "url": "https://news.example.org/university-strike",
+            "description": "Staff union says action continues.",
+            "age": "2 hours ago",
+            "page_age": "2026-11-21T08:00:00Z",
+            "meta_url": {"hostname": "news.example.org"},
+        }]
+    }
+    monkeypatch.setattr(research, "_request", lambda *args, **kwargs: response)
+    results = research._brave("university staff strike", "KE", True, 5, "pd")
+    assert len(results) == 1
+    assert results[0]["provider"] == "brave_news"
+    assert results[0]["published_at"] == "2026-11-21T08:00:00Z"
+    assert results[0]["source"] == "news.example.org"
+
+
+def test_retired_bing_rest_api_is_not_enabled_by_legacy_key_alone(monkeypatch):
+    monkeypatch.setenv("BING_SEARCH_API_KEY", "old-key")
+    monkeypatch.setenv("AZURE_BING_SEARCH_KEY", "old-key")
+    monkeypatch.delenv("BING_SEARCH_API_ENDPOINT", raising=False)
+    monkeypatch.delenv("BING_SEARCH_GATEWAY_KEY", raising=False)
+    providers = research._provider_functions(
+        "university staff strike", "KE", "ke", True, "pd", "en", 5
+    )
+    assert "bing" not in {name for name, _ in providers}
+    assert research._bing("university strike", "KE", True, 5, "pd") == []
+
+
+def test_provider_request_retries_rate_limit_then_recovers(monkeypatch):
+    import requests
+
+    limited = Mock()
+    limited.status_code = 429
+    limited.headers = {"Retry-After": "0"}
+    limited.close = Mock()
+    recovered = Mock()
+    recovered.status_code = 200
+    recovered.headers = {}
+    recovered.raise_for_status = Mock()
+    sequence = [limited, recovered]
+    get = Mock(side_effect=lambda *args, **kwargs: sequence.pop(0))
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(research.time, "sleep", lambda *_: None)
+    result = research._request("https://search.example.org", params={"q": "test"})
+    assert result is recovered
+    assert get.call_count == 2
+
+
+def test_deep_mode_increases_query_budget_and_page_inspection_budget(monkeypatch):
+    from services import scraper
+
+    monkeypatch.setattr(research, "_cache_get", lambda *args: None)
+    monkeypatch.setattr(research, "_cache_set", lambda *args: None)
+    observed = {"enriched": 0, "queries": 0}
+    many = [
+        {
+            "title": f"University staff strike update number {i}",
+            "url": f"https://publisher{i}.example.org/strike/{i}",
+            "snippet": "University staff strike latest union and management update",
+            "published_at": (research._now() - timedelta(hours=1)).isoformat(),
+            "provider": "brave_news",
+            "country": "GLOBAL",
+        }
+        for i in range(14)
+    ]
+
+    def fake_batch(queries, **kwargs):
+        observed["queries"] += len(queries)
+        return many, [], [{"query": q, "provider": "brave"} for q in queries]
+
+    def fake_enrich(item):
+        observed["enriched"] += 1
+        return {**item, "retrieved": True, "content": "University staff strike update after a union meeting."}
+
+    monkeypatch.setattr(research, "_run_search_batch", fake_batch)
+    monkeypatch.setattr(scraper, "_enrich", fake_enrich)
+    result = research.run_deep_research(
+        "Research university staff strike latest in Kenya",
+        depth="deep",
+        limit=10,
+        force_refresh=True,
+    )
+    assert result["research_plan"]["query_budget"] == research.MAX_DEEP_QUERIES
+    assert observed["enriched"] > research.MAX_ENRICH
+    assert observed["queries"] > research.MAX_QUERIES
