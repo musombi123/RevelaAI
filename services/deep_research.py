@@ -581,7 +581,13 @@ def _brave(query: str, country: str, news: bool, limit: int, freshness: str) -> 
     if not key:
         return []
     endpoint = "https://api.search.brave.com/res/v1/news/search" if news else "https://api.search.brave.com/res/v1/web/search"
-    params = {"q": query, "count": min(limit, 20), "search_lang": _country_language(country)}
+    brave_language = _country_language(country)
+    # Brave's current search_lang enum does not include Swahili. Keep Kenya/
+    # Tanzania/Uganda country targeting and query-language variants, but use
+    # the supported English language filter instead of returning HTTP 422.
+    if brave_language == "sw":
+        brave_language = "en"
+    params = {"q": query, "count": min(limit, 20), "search_lang": brave_language}
     if country != "GLOBAL":
         params["country"] = country
     if freshness:
@@ -785,16 +791,20 @@ def _provider_functions(
     time_window: dict[str, Any] | None = None,
 ):
     search_query = query
+    provider_freshness = freshness
     if time_window and "_to_" in str(time_window.get("label") or ""):
         try:
             start_text, end_text = str(time_window["label"]).split("_to_", 1)
-            end_before = (datetime.strptime(end_text, "%Y-%m-%d") + timedelta(days=1)).date()
+            end_date = datetime.strptime(end_text, "%Y-%m-%d").date()
+            end_before = end_date + timedelta(days=1)
             search_query = f"{query} after:{start_text} before:{end_before.isoformat()}"
+            provider_freshness = f"{start_text}to{end_text}"
         except (TypeError, ValueError):
             search_query = query
+            provider_freshness = freshness
     providers = [
         ("serpapi", lambda: _serpapi(search_query, country, news, limit)),
-        ("brave", lambda: _brave(search_query, country, news, limit, freshness)),
+        ("brave", lambda: _brave(search_query, country, news, limit, provider_freshness)),
         ("bing", lambda: _bing(search_query, country, news, limit, freshness)),
         ("google_cse", lambda: _google_cse(search_query, country, news, limit, freshness)),
         ("gdelt", lambda: _gdelt(query, country, freshness, limit, time_window) if news else []),
