@@ -1185,7 +1185,6 @@ def _run_search_batch(
 ) -> tuple[list[dict], list[dict], list[dict]]:
     """Run keyless discovery broadly, with capped Tavily and SerpAPI fallback calls."""
     tasks = []
-    tavily_selected_queries: set[str] = set()
     api_query_budget = max(
         1,
         min(int(os.getenv("REVELAAI_API_PROVIDER_QUERIES_PER_BATCH", "1")), 5),
@@ -1204,7 +1203,6 @@ def _run_search_batch(
             ]
         tavily_selected = any(name == "tavily" for name, _fn in providers)
         if tavily_selected:
-            tavily_selected_queries.add(query)
             # Do not spend the SerpAPI quota unless the preferred provider fails
             # or has no results for this query.
             providers = [(name, fn) for name, fn in providers if name != "serpapi"]
