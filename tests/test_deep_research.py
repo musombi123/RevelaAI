@@ -1401,3 +1401,78 @@ def test_serpapi_runs_only_as_fallback_when_tavily_has_no_results(monkeypatch):
     assert len(fallback) == 1
     assert len(sources) == 2
 
+def test_successful_tavily_results_do_not_consume_serpapi_quota(monkeypatch):
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-serp-key")
+    calls = []
+
+    def tavily_success():
+        return [{
+            "title": "University staff strike update",
+            "url": "https://news.example.org/strike",
+            "snippet": "The union confirms its current position.",
+            "provider": "tavily_news",
+        }]
+
+    def serpapi_should_not_run(*args, **kwargs):
+        calls.append("serpapi")
+        return []
+
+    monkeypatch.setattr(
+        research,
+        "_provider_functions",
+        lambda *args, **kwargs: [
+            ("tavily", tavily_success),
+            ("serpapi", lambda: serpapi_should_not_run()),
+            ("gdelt", lambda: []),
+        ],
+    )
+    monkeypatch.setattr(research, "_record_provider_result", lambda *args, **kwargs: None)
+    monkeypatch.setattr(research, "_provider_circuit_open", lambda _provider: False)
+
+    sources, errors, attempted = research._run_search_batch(
+        ["university staff strike"],
+        location={"country": "KE", "region_pack": "ke"},
+        news=True,
+        freshness="pd",
+        lang="en",
+        limit=5,
+    )
+    assert not errors
+    assert len(sources) == 1
+    assert calls == []
+    assert {item["provider"] for item in attempted} == {"tavily", "gdelt"}
+
+
+def test_paid_provider_query_budget_does_not_reduce_keyless_discovery(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-tavily-key")
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-serp-key")
+    monkeypatch.setenv("REVELAAI_API_PROVIDER_QUERIES_PER_BATCH", "1")
+    tavily_queries = []
+    free_queries = []
+
+    def providers_for(query, *args, **kwargs):
+        return [
+            ("tavily", lambda: (tavily_queries.append(query) or [])),
+            ("serpapi", lambda: (_ for _ in ()).throw(AssertionError("SerpAPI should wait for Tavily fallback"))),
+            ("gdelt", lambda: (free_queries.append(query) or [])),
+        ]
+
+    monkeypatch.setattr(research, "_provider_functions", providers_for)
+    monkeypatch.setattr(research, "_record_provider_result", lambda *args, **kwargs: None)
+    monkeypatch.setattr(research, "_provider_circuit_open", lambda _provider: False)
+
+    sources, errors, attempted = research._run_search_batch(
+        ["query one", "query two", "query three"],
+        location={"country": "KE", "region_pack": "ke"},
+        news=True,
+        freshness="pd",
+        lang="en",
+        limit=5,
+    )
+    assert not sources
+    assert not errors
+    assert tavily_queries == ["query one"]
+    assert free_queries == ["query one", "query two", "query three"]
+    assert sum(item["provider"] == "tavily" for item in attempted) == 1
+    assert sum(item["provider"] == "gdelt" for item in attempted) == 3
+
