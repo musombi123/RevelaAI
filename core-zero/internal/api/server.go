@@ -333,7 +333,7 @@ func (s *Server) requireScope(
 		requestedScope := strings.TrimSpace(r.Header.Get("X-RevelaAI-Tool-Scope"))
 		if requestedScope != scope || !internalBrainScopeAllowed(scope) {
 			replyJSON(w, http.StatusForbidden, apiError{
-				Status: http.StatusText(http.StatusForbidden),
+				Status: "error",
 				Code: "internal_gateway_scope_denied",
 				Message: "The RevelaAI gateway identity is limited to approved read/proposal scopes.",
 			})
