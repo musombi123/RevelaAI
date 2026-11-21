@@ -567,7 +567,8 @@ def _serpapi(query: str, country: str, news: bool, limit: int) -> list[dict]:
         if not isinstance(item, dict):
             continue
         out_item = _source(item.get("title"), item.get("link") or item.get("redirect_link"),
-                           item.get("snippet") or item.get("description"), "serpapi",
+                           item.get("snippet") or item.get("description"),
+                           "serpapi_news" if news else "serpapi_web",
                            (item.get("source") or {}).get("name") if isinstance(item.get("source"), dict) else item.get("source"),
                            item.get("date"), None, item.get("author"), "GLOBAL",
                            _country_language(country))
@@ -698,7 +699,8 @@ def _gdelt(
     for item in data.get("articles", []) if isinstance(data.get("articles"), list) else []:
         if not isinstance(item, dict):
             continue
-        source_country = str(item.get("sourceCountry") or country or "GLOBAL").upper()
+        raw_country = str(item.get("sourceCountry") or country or "GLOBAL")
+        source_country = _country_helpers()[0](raw_country) or "GLOBAL"
         out_item = _source(
             item.get("title"), item.get("url"), item.get("title"), "gdelt",
             item.get("domain") or item.get("sourceCommonName"),
@@ -863,7 +865,7 @@ def _source_category(source: dict) -> tuple[str, str]:
         return "official_institution", "official_institutional_source"
     if host in {"arxiv.org", "pubmed.ncbi.nlm.nih.gov", "europepmc.org", "openalex.org", "crossref.org", "semanticscholar.org"}:
         return "academic_research", "academic_source"
-    if source.get("provider") in {"google_news_rss", "gdelt", "brave_news", "bing_news", "bing_gateway_news", "serpapi"}:
+    if source.get("provider") in {"google_news_rss", "gdelt", "brave_news", "bing_news", "bing_gateway_news", "serpapi_news"}:
         return "news", "independent_reporting"
     return "web", "unclassified"
 
