@@ -2359,6 +2359,20 @@ class Orchestrator:
                 "provider": online_data.get(
                     "provider"
                 ),
+                "research_executed": online_data.get("research_executed", False),
+                "research_complete": online_data.get("research_complete", False),
+                "research_plan": online_data.get("research_plan"),
+                "queries_executed": online_data.get("queries_executed", []),
+                "providers_used": online_data.get("providers_used", []),
+                "provider_count": online_data.get("provider_count", 0),
+                "provider_failures": online_data.get("provider_failures", []),
+                "location": online_data.get("location"),
+                "time_window": online_data.get("time_window"),
+                "progress": online_data.get("progress", []),
+                "inspected_source_count": online_data.get("inspected_source_count", 0),
+                "independent_domain_count": online_data.get("independent_domain_count", 0),
+                "excluded_sources": online_data.get("excluded_sources", []),
+                "limitations": online_data.get("limitations", []),
                 "error": online_data.get(
                     "error"
                 ),
