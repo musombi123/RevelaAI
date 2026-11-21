@@ -40,6 +40,46 @@ services:
       # Model-provider secret remains server-side; the API base URL has a safe source default.
       - key: GEMINI_API_KEY
         sync: false
+      # Optional real-time web/news providers; credentials stay server-side.
+      - key: SERPAPI_API_KEY
+        sync: false
+      - key: BRAVE_SEARCH_API_KEY
+        sync: false
+      - key: BING_SEARCH_API_KEY
+        sync: false
+      - key: GOOGLE_CSE_API_KEY
+        sync: false
+      - key: GOOGLE_CSE_CX
+        sync: false
+      - key: SEARXNG_BASE_URL
+        sync: false
+      # Optional default country for deployments that deliberately choose one.
+      # Leave unset to avoid assigning a location the user did not select.
+      - key: REVELAAI_DEFAULT_COUNTRY
+        sync: false
+      - key: REVELAAI_SEARCH_LANGUAGE
+        value: "en"
+      # Deep research controls: multi-provider query budget and extraction limits.
+      - key: REVELAAI_DEEP_RESEARCH_ENABLED
+        value: "true"
+      - key: REVELAAI_RESEARCH_PROVIDER_TIMEOUT
+        value: "12"
+      - key: REVELAAI_RESEARCH_MAX_QUERIES
+        value: "7"
+      - key: REVELAAI_RESEARCH_CONCURRENCY
+        value: "6"
+      - key: REVELAAI_DEEP_RESEARCH_ENRICH_LIMIT
+        value: "8"
+      - key: REVELAAI_DEEP_RESEARCH_MAX_SOURCES
+        value: "18"
+      - key: REVELAAI_WEB_MAX_BYTES
+        value: "2097152"
+      - key: REVELAAI_WEB_REALTIME_TTL
+        value: "60"
+      - key: REVELAAI_WEB_CACHE_TTL
+        value: "900"
+      - key: REVELAAI_PLAYWRIGHT_ENABLED
+        value: "false"
       # Legend verified-first routing. Set the deployed Legend child URL and its child API credentials.
       - key: LEGEND_API_BASE
         sync: false
