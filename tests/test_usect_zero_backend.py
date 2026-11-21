@@ -132,7 +132,7 @@ def test_scoped_api_key_is_forwarded_but_bearer_token_is_not(monkeypatch, test_c
     assert response.status_code == 200
     assert observed["http_headers"]["X-API-Key"] == "usect_scoped_key"
     assert "Authorization" not in observed["http_headers"]
-    assert "X-Admin-Token" not in observed["http_headers"]
+    assert "X-RevelaAI-Service-Token" not in observed["http_headers"]
 
 
 def test_legacy_disabled_flag_does_not_disable_the_client(monkeypatch):
@@ -140,8 +140,8 @@ def test_legacy_disabled_flag_does_not_disable_the_client(monkeypatch):
     assert client.is_enabled() is True
 
 
-def test_admin_actions_require_separate_server_side_token(monkeypatch):
-    monkeypatch.delenv("USECT_ZERO_ADMIN_TOKEN", raising=False)
+def test_admin_actions_require_the_shared_gateway_credential(monkeypatch):
+    monkeypatch.delenv("REVELAAI_CORE_SERVICE_TOKEN", raising=False)
     with pytest.raises(client.USECTZeroAdminTokenMissing):
         client.request_core("POST", "/v1/heal/baseline", admin=True)
 
@@ -247,8 +247,8 @@ def test_health_ignores_legacy_disabled_flag_and_probes_core(monkeypatch, test_c
     assert response.json()["enabled"] is True
 
 
-def test_client_uses_server_side_admin_token_without_forwarding_authorization(monkeypatch):
-    monkeypatch.setenv("USECT_ZERO_ADMIN_TOKEN", "server-side-admin-secret")
+def test_client_uses_shared_gateway_credential_without_forwarding_authorization(monkeypatch):
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "shared-revelaai-service-secret")
     monkeypatch.setenv("USECT_ZERO_URL", "http://127.0.0.1:8780")
     observed = {}
 
@@ -270,7 +270,7 @@ def test_client_uses_server_side_admin_token_without_forwarding_authorization(mo
     reply = client.request_core("POST", "/v1/heal/baseline", admin=True)
 
     assert reply.status_code == 200
-    assert observed["headers"]["X-Admin-Token"] == "server-side-admin-secret"
+    assert observed["headers"]["X-RevelaAI-Service-Token"] == "shared-revelaai-service-secret"
     assert "Authorization" not in observed["headers"]
     assert "X-API-Key" not in observed["headers"]
     assert observed["allow_redirects"] is False
