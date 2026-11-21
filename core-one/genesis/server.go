@@ -407,26 +407,15 @@ func (s *Server) authorized(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
-
-	configured := strings.TrimSpace(os.Getenv("GENESIS_ADMIN_TOKEN"))
+	configured := strings.TrimSpace(os.Getenv("REVELAAI_CORE_SERVICE_TOKEN"))
 	if configured == "" || len(configured) > maxAPIKeyBytes {
 		return false
 	}
-
-	given := strings.TrimSpace(r.Header.Get("X-Genesis-Token"))
-	if given == "" {
-		auth := strings.TrimSpace(r.Header.Get("Authorization"))
-		if strings.HasPrefix(auth, "Bearer ") {
-			given = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-		}
-	}
-
-	if given == "" || len(given) > maxAPIKeyBytes {
+	given := strings.TrimSpace(r.Header.Get("X-RevelaAI-Service-Token"))
+	if given == "" || len(given) > maxAPIKeyBytes || len(given) != len(configured) {
 		return false
 	}
-
-	return len(given) == len(configured) &&
-		subtle.ConstantTimeCompare([]byte(given), []byte(configured)) == 1
+	return subtle.ConstantTimeCompare([]byte(given), []byte(configured)) == 1
 }
 
 func (s *Server) allowMutation(w http.ResponseWriter, r *http.Request) bool {
@@ -434,7 +423,7 @@ func (s *Server) allowMutation(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 
-	tokenConfigured := strings.TrimSpace(os.Getenv("GENESIS_ADMIN_TOKEN")) != ""
+	tokenConfigured := strings.TrimSpace(os.Getenv("REVELAAI_CORE_SERVICE_TOKEN")) != ""
 	if !tokenConfigured && r != nil && remoteIsLoopback(r.RemoteAddr) {
 		return true
 	}
@@ -443,7 +432,7 @@ func (s *Server) allowMutation(w http.ResponseWriter, r *http.Request) bool {
 		w,
 		http.StatusUnauthorized,
 		"genesis_auth_required",
-		"Supply a valid X-Genesis-Token or Bearer token. Without a configured token, mutations are permitted only over loopback.",
+		"A valid RevelaAI gateway service credential is required. Mutations are disabled remotely without it.",
 	)
 	return false
 }
