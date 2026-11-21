@@ -167,16 +167,14 @@ def request_core(
     if len(raw_body) > MAX_REQUEST_BYTES:
         raise USECTZeroPayloadTooLarge("Request body exceeds the 1 MiB limit.")
 
-    service_token = core_service_token()
-    if not service_token:
-        raise USECTZeroServiceTokenMissing(
-            "The RevelaAI core service credential is not configured on the gateway."
-        )
-
-    headers = {
-        "Accept": "application/json",
-        "X-RevelaAI-Service-Token": service_token,
-    }
+    headers = {"Accept": "application/json"}
+    if admin or gateway_scope is not None:
+        service_token = core_service_token()
+        if not service_token:
+            raise USECTZeroServiceTokenMissing(
+                "The RevelaAI core service credential is not configured on the gateway."
+            )
+        headers["X-RevelaAI-Service-Token"] = service_token
     if raw_body:
         headers["Content-Type"] = "application/json"
 
