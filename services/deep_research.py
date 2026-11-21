@@ -153,14 +153,34 @@ def _country_helpers():
 def _location_object(value: Any) -> dict[str, Any]:
     if isinstance(value, str) and value.strip():
         parts = [part.strip() for part in value.split(",") if part.strip()]
-        return {"label": value.strip()[:240], "city": parts[0] if len(parts) > 1 else "",
-                "region": parts[1] if len(parts) > 2 else "", "country": parts[-1] if len(parts) > 1 else ""}
+        code, _country_from_query, _region_for_country, _resolve_region = _country_helpers()
+        if len(parts) == 1 and code(parts[0]) != "GLOBAL":
+            city, region, resolved_country = "", "", parts[0]
+        else:
+            city = parts[0] if parts else ""
+            region = parts[1] if len(parts) > 2 else ""
+            resolved_country = parts[-1] if len(parts) > 1 else ""
+        return {
+            "label": value.strip()[:240],
+            "city": city,
+            "region": region,
+            "country": resolved_country,
+            "source": "request_selection",
+            "confidence": "high",
+        }
     if not isinstance(value, dict):
         return {}
     allowed = ("label", "city", "locality", "region", "county", "state", "province",
                "country", "country_code", "timezone", "source", "confidence",
                "permission_granted", "latitude", "longitude", "accuracy_m")
-    return {key: value.get(key) for key in allowed if value.get(key) not in (None, "")}
+    result = {key: value.get(key) for key in allowed if value.get(key) not in (None, "")}
+    # API routes may normalize a string location to {label: "..."}; recover
+    # its geographic components rather than treating it as display text only.
+    if result.get("label") and not any(
+        result.get(key) for key in ("city", "locality", "region", "county", "state", "country", "country_code")
+    ):
+        return _location_object(str(result["label"]))
+    return result
 
 def resolve_research_location(
     query: str,
@@ -174,18 +194,31 @@ def resolve_research_location(
     supplied = _location_object(location)
     explicit_country = country_from_query(query)
     explicit_city = ""
-    # Only infer a place after a location preposition. Exclude temporal and
-    # ordinary query words so "in the last 24 hours" is not a place.
-    match = re.search(
-        r"\b(?:in|near|around|within|across)\s+([A-Z][A-Za-z.'’\-]*(?:\s+[A-Z][A-Za-z.'’\-]*){0,2})",
-        str(query or ""),
-    )
-    if match:
-        candidate = match.group(1).strip(" ,.")
-        if candidate.casefold() not in {"the", "last", "past", "next", "my", "me", "this", "that"}:
-            candidate_code = country_code(candidate)
-            if candidate_code == "GLOBAL":
+    # Prefer a known city match (case-insensitive), which also allows
+    # "in the last 24 hours in Mombasa" and lower-case place names.
+    for city_name in sorted(_CITY_COUNTRY, key=len, reverse=True):
+        if re.search(
+            rf"\b(?:in|near|around|within|across)\s+{re.escape(city_name)}\b",
+            str(query or ""),
+            re.I,
+        ):
+            explicit_city = city_name
+            break
+    # For other proper-noun places, scan all prepositional matches and skip
+    # temporal filler; never treat the first "in the last..." as a city.
+    if not explicit_city:
+        for match in re.finditer(
+            r"\b(?:in|near|around|within|across)\s+([A-Z][A-Za-z.'’\-]*(?:\s+[A-Z][A-Za-z.'’\-]*){0,2})",
+            str(query or ""),
+        ):
+            candidate = match.group(1).strip(" ,.")
+            if candidate.casefold() in {"the", "last", "past", "next", "my", "me", "this", "that"}:
+                continue
+            if country_code(candidate) == "GLOBAL":
                 explicit_city = candidate
+                break
+    if explicit_city:
+        explicit_city = explicit_city.title()
 
     city_key = explicit_city.casefold()
     known_city = _CITY_COUNTRY.get(city_key)
@@ -1188,7 +1221,9 @@ def run_deep_research(
         )
     inspected_count = sum(1 for item in qualified if item.get("extraction_status") == "extracted")
     enough = len(qualified) >= 2 and len(domains) >= 2 and inspected_count >= 1
-    provider_names = sorted({str(x.get("provider") or "") for x in qualified if x.get("provider")})
+    # "providers_used" means providers actually invoked, including providers
+    # that returned no sources or failed. Failures remain separately listed.
+    provider_names = sorted({str(x.get("provider") or "") for x in all_attempted if x.get("provider")})
     provider_failures = sorted({x["provider"] for x in all_errors if x.get("provider")})
     duration_ms = int((_now() - started).total_seconds() * 1000)
     progress.extend([
