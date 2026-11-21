@@ -930,3 +930,32 @@ def test_research_metadata_helper_preserves_provider_page_age_separately():
     })
     assert metadata["sources"][0]["provider_page_age"] == "2 hours ago"
     assert metadata["sources"][0]["published_at"] is None
+
+
+def test_permissioned_coordinates_alone_resolve_near_me_research():
+    location = research.resolve_research_location(
+        "Research current power outage around me",
+        location={
+            "source": "browser_permission",
+            "permission_granted": True,
+            "latitude": -4.0435,
+            "longitude": 39.6682,
+            "accuracy_m": 40,
+            "timezone": "Africa/Nairobi",
+        },
+    )
+    assert location["requires_location"] is False
+    assert location["coordinates"]["latitude"] == -4.0435
+    assert location["timezone"] == "Africa/Nairobi"
+    plan = research.build_research_plan("Research power outage around me", location)
+    assert "-4.0435" in plan["queries"][0]
+    assert "39.6682" in plan["queries"][0]
+
+
+def test_common_country_timezones_are_resolved_from_explicit_query():
+    location = research.resolve_research_location(
+        "Research public transport strike in France"
+    )
+    assert location["country"] == "FR"
+    assert location["country_name"] == "France"
+    assert location["timezone"] == "Europe/Paris"
