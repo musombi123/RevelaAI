@@ -124,7 +124,7 @@ func requestAPIKey(
 		"/v1/keys/requests/"+id+"/approve",
 		approvalBody,
 		map[string]string{
-			"X-Admin-Token": testAdminToken,
+			"X-RevelaAI-Service-Token": testAdminToken,
 			"Content-Type":  "application/json",
 		},
 	)
@@ -332,9 +332,9 @@ func TestCORSRejectsWildcardConfiguration(t *testing.T) {
 	}
 }
 
-func TestAdminAuthenticationFailsClosedAndSupportsBearerScheme(t *testing.T) {
+func TestGatewayServiceAuthenticationFailsClosedAndAcceptsOnlyServiceHeader(t *testing.T) {
 	_, h := newTestServer(t)
-	t.Setenv("USECT_ZERO_ADMIN_TOKEN", "")
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", "")
 
 	code, body := call(
 		t,
@@ -342,14 +342,14 @@ func TestAdminAuthenticationFailsClosedAndSupportsBearerScheme(t *testing.T) {
 		http.MethodGet,
 		"/v1/keys/issued",
 		"",
-		map[string]string{"X-Admin-Token": testAdminToken},
+		map[string]string{"X-RevelaAI-Service-Token": testAdminToken},
 	)
 
 	if code != http.StatusUnauthorized || body["code"] != "admin_approval_required" {
 		t.Fatalf("unconfigured admin secret must fail closed: status=%d body=%v", code, body)
 	}
 
-	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 
 	code, body = call(
 		t,
@@ -357,7 +357,7 @@ func TestAdminAuthenticationFailsClosedAndSupportsBearerScheme(t *testing.T) {
 		http.MethodGet,
 		"/v1/keys/issued",
 		"",
-		map[string]string{"Authorization": "bEaReR " + testAdminToken},
+		map[string]string{"X-RevelaAI-Service-Token": testAdminToken},
 	)
 
 	if code != http.StatusOK {
@@ -436,7 +436,7 @@ func TestKeyRequestIsPendingUntilAdminApproves(t *testing.T) {
 	}
 
 	h := New(k)
-	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 
 	code, body := call(
 		t,
@@ -473,7 +473,7 @@ func TestKeyRequestIsPendingUntilAdminApproves(t *testing.T) {
 		"/v1/keys/requests/"+id+"/approve",
 		`{"confirmation":"ISSUE_KEY","ttl_days":30}`,
 		map[string]string{
-			"X-Admin-Token": testAdminToken,
+			"X-RevelaAI-Service-Token": testAdminToken,
 			"Content-Type":  "application/json",
 		},
 	)
@@ -526,7 +526,7 @@ func TestKeyRequestIsPendingUntilAdminApproves(t *testing.T) {
 		http.MethodGet,
 		"/v1/keys/issued?status=active",
 		"",
-		map[string]string{"X-Admin-Token": testAdminToken},
+		map[string]string{"X-RevelaAI-Service-Token": testAdminToken},
 	)
 
 	if code != http.StatusOK {
@@ -563,7 +563,7 @@ func TestKeyRequestIsPendingUntilAdminApproves(t *testing.T) {
 		"/v1/keys/issued/"+keyID+"/revoke",
 		`{"confirmation":"REVOKE_KEY"}`,
 		map[string]string{
-			"X-Admin-Token": testAdminToken,
+			"X-RevelaAI-Service-Token": testAdminToken,
 			"Content-Type":  "application/json",
 		},
 	)
@@ -578,7 +578,7 @@ func TestKeyRequestIsPendingUntilAdminApproves(t *testing.T) {
 		http.MethodGet,
 		"/v1/keys/issued?status=active",
 		"",
-		map[string]string{"X-Admin-Token": testAdminToken},
+		map[string]string{"X-RevelaAI-Service-Token": testAdminToken},
 	)
 
 	if code != http.StatusOK {
@@ -604,7 +604,7 @@ func TestKeyRequestIsPendingUntilAdminApproves(t *testing.T) {
 
 func TestInvalidResourceIDsDoNotReachKeyApproval(t *testing.T) {
 	_, h := newTestServer(t)
-	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 
 	cases := []string{
 		"/v1/keys/requests/a%2Fb/approve",
@@ -621,7 +621,7 @@ func TestInvalidResourceIDsDoNotReachKeyApproval(t *testing.T) {
 				path,
 				`{"confirmation":"ISSUE_KEY"}`,
 				map[string]string{
-					"X-Admin-Token": testAdminToken,
+					"X-RevelaAI-Service-Token": testAdminToken,
 					"Content-Type":  "application/json",
 				},
 			)
@@ -641,7 +641,7 @@ func TestDiagnosticsRequiresScopedKeyAndReturnsSafeReport(t *testing.T) {
 		t.Fatalf("diagnostics must require scan:read: status=%d body=%v", code, body)
 	}
 
-	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 	secret := requestAPIKey(t, h, "Diagnostics Test", []string{"scan:read"})
 
 	code, report := call(
@@ -675,7 +675,7 @@ func TestAssemblyCatalogIsScopedAndGenerationPinsTemplateVersion(t *testing.T) {
 	root := t.TempDir()
 	dataRoot := filepath.Join(t.TempDir(), "persistent", "usect-zero")
 	t.Setenv("USECT_ZERO_DATA_DIR", dataRoot)
-	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 
 	k, err := kernel.New(root)
 	if err != nil {
@@ -792,7 +792,7 @@ func TestAssemblyCatalogIsScopedAndGenerationPinsTemplateVersion(t *testing.T) {
 
 func TestAssemblyDoesNotAllowScopeEscalation(t *testing.T) {
 	_, h := newTestServer(t)
-	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 
 	secret := requestAPIKey(t, h, "Scan-Only Test", []string{"scan:read"})
 
@@ -815,7 +815,7 @@ func TestAssemblyDoesNotAllowScopeEscalation(t *testing.T) {
 
 func TestAssemblyAndCompilationRequireExplicitScopes(t *testing.T) {
 	_, h := newTestServer(t)
-	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 
 	secret := requestAPIKey(t, h, "Scan-Only Scope Test", []string{"scan:read"})
 
@@ -873,8 +873,9 @@ func TestAssemblyAndCompilationRequireExplicitScopes(t *testing.T) {
 }
 
 
-func TestGeneratedBrainTokenIsScopedAndNotAdmin(t *testing.T) {
-	t.Setenv("USECT_ZERO_BRAIN_TOKEN", "test-generated-brain-token-long-random-value")
+func TestGatewayServiceCredentialIsLimitedToExactAllowlistedToolScope(t *testing.T) {
+	const serviceToken = "test-generated-revelaai-service-token-long-random-value"
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", serviceToken)
 	_, h := newTestServer(t)
 
 	code, body := call(
@@ -883,36 +884,28 @@ func TestGeneratedBrainTokenIsScopedAndNotAdmin(t *testing.T) {
 		http.MethodGet,
 		"/v1/scan",
 		"",
-		map[string]string{"X-API-Key": "test-generated-brain-token-long-random-value"},
+		map[string]string{
+			"X-RevelaAI-Service-Token": serviceToken,
+			"X-RevelaAI-Tool-Scope": "scan:read",
+		},
 	)
 	if code != http.StatusOK || body["read_only"] != true {
-		t.Fatalf("generated brain token should allow read scope: status=%d body=%v", code, body)
+		t.Fatalf("gateway service credential should allow its declared read scope: status=%d body=%v", code, body)
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/scan", nil)
-	req.Header.Set("X-API-Key", "test-generated-brain-token-long-random-value")
+	req.Header.Set("X-RevelaAI-Service-Token", serviceToken)
+	req.Header.Set("X-RevelaAI-Tool-Scope", "admin:write")
 	recorder := httptest.NewRecorder()
 	_, ok := h.requireScope(recorder, req, "admin:write")
 	if ok || recorder.Code != http.StatusForbidden {
-		t.Fatalf("generated brain token must reject unapproved scopes: status=%d", recorder.Code)
+		t.Fatalf("gateway service credential must reject non-allowlisted scopes: status=%d", recorder.Code)
 	}
 	var denied map[string]any
 	if err := json.Unmarshal(recorder.Body.Bytes(), &denied); err != nil {
 		t.Fatalf("decode scope rejection: %v", err)
 	}
-	if denied["code"] != "internal_brain_scope_denied" {
+	if denied["code"] != "internal_gateway_scope_denied" {
 		t.Fatalf("unexpected scope rejection: %v", denied)
-	}
-
-	code, body = call(
-		t,
-		h,
-		http.MethodGet,
-		"/v1/keys/issued",
-		"",
-		map[string]string{"X-API-Key": "test-generated-brain-token-long-random-value"},
-	)
-	if code != http.StatusUnauthorized || body["code"] != "admin_approval_required" {
-		t.Fatalf("brain token must not grant admin access: status=%d body=%v", code, body)
 	}
 }
