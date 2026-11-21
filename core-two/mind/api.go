@@ -115,29 +115,38 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Service) gatewayCredentialMatches(r *http.Request) bool {
+	configured := strings.TrimSpace(os.Getenv("REVELAAI_CORE_SERVICE_TOKEN"))
+	given := ""
+	if r != nil {
+		given = strings.TrimSpace(r.Header.Get("X-RevelaAI-Service-Token"))
+	}
+	return configured != "" && len(configured) == len(given) &&
+		subtleConstantTimeEqual(given, configured)
+}
+
 func (s *Service) allowServiceRead(w http.ResponseWriter, r *http.Request) bool {
-	configured := strings.TrimSpace(os.Getenv("MIND_ADMIN_TOKEN"))
-	if configured == "" {
-		writeAPIError(w, 503, "mind_service_auth_disabled", "MIND_ADMIN_TOKEN is not configured; remote service access is disabled.")
+	if strings.TrimSpace(os.Getenv("REVELAAI_CORE_SERVICE_TOKEN")) == "" {
+		writeAPIError(w, 503, "core_service_auth_disabled", "The RevelaAI gateway service credential is not configured; remote reads are disabled.")
 		return false
 	}
-	given := strings.TrimSpace(r.Header.Get("X-Mind-Token"))
-	if given == "" && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-		given = strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-	}
-	if len(given) == len(configured) && subtleConstantTimeEqual(given, configured) {
+	if s.gatewayCredentialMatches(r) {
 		return true
 	}
-	writeAPIError(w, 401, "mind_auth_required", "Supply a valid X-Mind-Token or Bearer token.")
+	writeAPIError(w, 401, "revelaai_gateway_auth_required", "A valid RevelaAI gateway service credential is required.")
 	return false
 }
 
 func (s *Service) allowMutation(w http.ResponseWriter, r *http.Request) bool {
-	configured := strings.TrimSpace(os.Getenv("MIND_ADMIN_TOKEN"))
-	if configured == "" { writeAPIError(w, 503, "mind_mutations_disabled", "MIND_ADMIN_TOKEN is not configured; Mind API mutations fail closed."); return false }
-	given := strings.TrimSpace(r.Header.Get("X-Mind-Token")); if given == "" && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") { given = strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) }
-	if len(given) == len(configured) && subtleConstantTimeEqual(given, configured) { return true }
-	writeAPIError(w, 401, "mind_auth_required", "Supply a valid X-Mind-Token or Bearer token."); return false
+	if strings.TrimSpace(os.Getenv("REVELAAI_CORE_SERVICE_TOKEN")) == "" {
+		writeAPIError(w, 503, "core_service_mutations_disabled", "The RevelaAI gateway service credential is not configured; mutations fail closed.")
+		return false
+	}
+	if s.gatewayCredentialMatches(r) {
+		return true
+	}
+	writeAPIError(w, 401, "revelaai_gateway_auth_required", "A valid RevelaAI gateway service credential is required.")
+	return false
 }
 
 func normalizeCoreBase(raw string) (string, error) {
@@ -172,7 +181,17 @@ func (s *Service) proxyCore(w http.ResponseWriter, r *http.Request, which string
     if err != nil { writeAPIError(w, 502, "invalid_upstream", "Core upstream URL is invalid or violates the private-network policy."); return }
     u, err := url.Parse(base + path); if err != nil { writeAPIError(w, 502, "invalid_upstream", "Core upstream URL is invalid."); return }; u.RawQuery = r.URL.RawQuery
 	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, u.String(), r.Body); if err != nil { writeAPIError(w, 502, "upstream_request_failed", "Could not construct Core upstream request."); return }
-	for _, header := range []string{"Accept", "Content-Type", "Authorization", "X-API-Key", "X-Admin-Token", "X-Genesis-Token"} { if value:=r.Header.Get(header);value!=""{upReq.Header.Set(header,value)} }
+	serviceToken := strings.TrimSpace(os.Getenv("REVELAAI_CORE_SERVICE_TOKEN"))
+	if serviceToken == "" {
+		writeAPIError(w, 503, "core_service_auth_disabled", "The shared RevelaAI gateway service credential is not configured.")
+		return
+	}
+	upReq.Header.Set("X-RevelaAI-Service-Token", serviceToken)
+	for _, header := range []string{"Accept", "Content-Type", "X-API-Key", "X-Device-Token", "X-RevelaAI-Tool-Scope", "X-RevelaAI-Actor-ID", "X-RevelaAI-Owner-Approved", "X-RevelaAI-Action-Confirmed"} {
+		if value := r.Header.Get(header); value != "" {
+			upReq.Header.Set(header, value)
+		}
+	}
 	client := &http.Client{Transport:&http.Transport{ResponseHeaderTimeout:75*time.Second}}; resp, err := client.Do(upReq); if err != nil { writeAPIError(w, 502, "upstream_unavailable", "Core upstream is unavailable or waking from an idle Render state; retry after the service starts."); return }; defer resp.Body.Close()
 	for _,header:=range []string{"Content-Type","Cache-Control","ETag","Last-Modified"}{if value:=resp.Header.Get(header);value!=""{w.Header().Set(header,value)}};w.WriteHeader(resp.StatusCode);_,_=io.Copy(w,io.LimitReader(resp.Body,8<<20))
 }
