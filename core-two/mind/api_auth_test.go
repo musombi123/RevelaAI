@@ -30,7 +30,7 @@ func TestMindReadRoutesRequireTheServerSideServiceToken(t *testing.T) {
 	}
 
 	authorized := httptest.NewRequest(http.MethodGet, "/v1/zero/status", nil)
-	authorized.Header.Set("X-RevelaAI-Service-Token", "test-mind-secret")
+	authorized.Header.Set("X-RevelaAI-Service-Token", "test-revelaai-service-secret")
 	authorizedRec := httptest.NewRecorder()
 	service.ServeHTTP(authorizedRec, authorized)
 	if authorizedRec.Code != http.StatusOK {
