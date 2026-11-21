@@ -367,24 +367,46 @@ def _country_language(country: str) -> str:
     return "sw" if country in {"KE", "TZ", "UG"} else "en"
 
 def _request(url: str, *, params: dict | None = None, headers: dict | None = None) -> requests.Response:
-    last = None
-    for attempt in range(2):
+    """Provider HTTP request with bounded retry and Retry-After support."""
+    last: requests.RequestException | None = None
+    for attempt in range(3):
         try:
-            response = requests.get(url, params=params, headers=headers or {"User-Agent": USER_AGENT},
-                                    timeout=REQUEST_TIMEOUT, allow_redirects=True)
-            if response.status_code in {429, 500, 502, 503, 504} and attempt == 0:
-                time.sleep(0.35)
-                last = requests.HTTPError(f"HTTP {response.status_code}")
+            response = requests.get(
+                url,
+                params=params,
+                headers=headers or {"User-Agent": USER_AGENT},
+                timeout=REQUEST_TIMEOUT,
+                allow_redirects=True,
+            )
+            if response.status_code in {429, 500, 502, 503, 504}:
+                last = requests.HTTPError(
+                    f"HTTP {response.status_code} from research provider",
+                    response=response,
+                )
+                if attempt >= 2:
+                    raise last
+                retry_after = str(response.headers.get("Retry-After") or "").strip()
+                try:
+                    delay = float(retry_after)
+                except (TypeError, ValueError):
+                    delay = 0.35 * (2 ** attempt)
+                response.close()
+                time.sleep(min(max(delay, 0.1), 2.0))
                 continue
             response.raise_for_status()
             return response
         except requests.RequestException as exc:
             last = exc
-            if attempt == 0 and (isinstance(exc, requests.Timeout) or
-                                 (getattr(getattr(exc, "response", None), "status_code", 0) >= 500)):
-                time.sleep(0.35)
-                continue
-            raise
+            response_status = getattr(getattr(exc, "response", None), "status_code", 0)
+            retryable = isinstance(exc, requests.Timeout) or response_status == 429 or response_status in {500, 502, 503, 504}
+            if attempt >= 2 or not retryable:
+                raise
+            retry_after = str(getattr(getattr(exc, "response", None), "headers", {}).get("Retry-After") or "").strip()
+            try:
+                delay = float(retry_after)
+            except (TypeError, ValueError):
+                delay = 0.35 * (2 ** attempt)
+            time.sleep(min(max(delay, 0.1), 2.0))
     raise last or requests.RequestException("provider request failed")
 
 def _source(title: Any, url: Any, snippet: Any, provider: str, publisher: Any = "",
