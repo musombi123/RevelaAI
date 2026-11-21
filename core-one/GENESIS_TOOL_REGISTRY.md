@@ -25,12 +25,10 @@ Set these only as server-side Render environment variables. Do not place values 
 
 | Variable | Service | Purpose |
 | --- | --- | --- |
-| `GENESIS_ADMIN_TOKEN` | Genesis and gateway (gateway references Genesis service) | Server-to-server API authentication |
+| `REVELAAI_CORE_SERVICE_TOKEN` | RevelaAI gateway, ZERO, Genesis and Infinite Mind | One server-side service credential shared through the Render `revelaa-core-auth` environment group; never user-facing |
 | `GENESIS_SIGNING_KEY` | Genesis | Base64-encoded Ed25519 32-byte seed or 64-byte private key |
 | `GENESIS_REGISTRY_DIR` | Genesis | Registry directory. In the current free Render Blueprint this is on the ephemeral filesystem, not a persistent disk. |
-| `GENESIS_OWNER_APPROVAL_TOKEN` | Genesis and gateway | Separate owner-approval credential for Tier 1–2 activation/rollback |
-| `GENESIS_ACTION_APPROVAL_TOKEN` | Genesis and gateway | Separate action-approval credential for Tier 2 confirmation |
-| `GENESIS_OWNER_USER_IDS` | Gateway | Comma-separated identity allowlist of owners permitted to approve Tier 1–2 activation/rollback |
+| `GENESIS_OWNER_USER_IDS` | Gateway and Genesis | Comma-separated, non-secret allowlist of canonical RevelaCode user IDs permitted to approve Tier 1–2 lifecycle actions |
 | `GENESIS_OFFLINE` | Genesis | Set to true for offline research fallback and operation |
 | `GENESIS_MODEL_BASE_URL` | Genesis | Optional OpenAI-compatible model endpoint; blank disables model assistance |
 | `GENESIS_MODEL_NAME` | Genesis | Optional model name for the existing Genesis adapter |
@@ -44,7 +42,7 @@ The gateway's existing provider order remains Gemini, Hugging Face and MVI. The 
 
 ## Genesis API routes
 
-All registry mutation routes require the Genesis server-to-server token; Tier 1–2 activation and rollback additionally require `X-Genesis-Owner-Approval`. Tier 2 confirmation additionally requires `X-Genesis-Action-Approval`.
+All registry mutation routes require `X-RevelaAI-Service-Token`. For Tier 1–2 activation and rollback, the authenticated gateway additionally asserts `X-RevelaAI-Actor-ID` and `X-RevelaAI-Owner-Approved: true`; Genesis independently checks the actor against `GENESIS_OWNER_USER_IDS` and verifies the exact artifact hash. Tier 2 confirmation also requires the gateway's explicit `X-RevelaAI-Action-Confirmed: true` assertion and still issues a short-lived one-use confirmation bound to the exact artifact and arguments.
 
 - `GET /v1/genesis/registry/tools` — list verified versions and active pointers.
 - `GET /v1/genesis/registry/tools/{name}` — list the tool's signed versions.
@@ -76,12 +74,12 @@ Render's Blueprint builds from the repository root with:
 go -C core-one build -o ./genesis-server ./cmd/genesis
 ```
 
-CI verifies the root-checkout module replacement is available in its checkout. A live Render health check, persistent-disk behavior, owner credential setup, Docker/Bubblewrap availability, and host-level isolation are not implied by a passing CI run and must be verified on the actual service after deployment.
+CI verifies the root-checkout module replacement is available in its checkout. A live Render health check, persistent-disk behavior, owner identity allowlist setup, Docker/Bubblewrap availability, and host-level isolation are not implied by a passing CI run and must be verified on the actual service after deployment.
 
 
 ## RevelaAI FastAPI gateway contract
 
-The public FastAPI service uses the following authenticated routes to call Genesis through server-to-server credentials. These are gateway paths, not direct Core-One paths:
+The public FastAPI service uses the user's existing RevelaCode session and the shared `REVELAAI_CORE_SERVICE_TOKEN` to call Genesis. These are gateway paths, not direct Core-One paths:
 
 - `GET /api/core-mesh/genesis/status`
 - `GET /api/core-mesh/genesis/proposals`
@@ -97,7 +95,7 @@ The public FastAPI service uses the following authenticated routes to call Genes
 - `POST /api/core-mesh/tools/execute` — executes only the exact active signed version in Genesis; generated code never runs in the Python gateway.
 - `POST /api/core-mesh/tools/{name}/publish` — operator restricted.
 - `POST /api/core-mesh/tools/{name}/{version}/{artifact_hash}/activate` — operator restricted; Tier 1–2 also requires the signed-in user ID to appear in `GENESIS_OWNER_USER_IDS`.
-- `POST /api/core-mesh/tools/{name}/{version}/{artifact_hash}/confirm` — operator and configured Genesis owner required; returns a one-use Tier 2 confirmation token only after server-side action approval and exact artifact/argument binding.
-- `POST /api/core-mesh/tools/{name}/deactivate` and `POST /api/core-mesh/tools/{name}/rollback` — operator restricted; rollback of Tier 1–2 requires owner identity and the separate owner credential.
+- `POST /api/core-mesh/tools/{name}/{version}/{artifact_hash}/confirm` — operator and configured Genesis owner required; gateway sends an explicit action confirmation and Genesis returns a one-use token bound to the exact artifact and arguments.
+- `POST /api/core-mesh/tools/{name}/deactivate` and `POST /api/core-mesh/tools/{name}/rollback` — operator restricted; rollback of Tier 1–2 requires the authenticated owner identity from the gateway.
 
-The Python gateway never connects directly to registry files or databases. It authenticates the user, performs operator/owner checks where needed, then calls the Core-One HTTP API using server-only credentials. Browser clients must not receive `GENESIS_ADMIN_TOKEN`, `GENESIS_OWNER_APPROVAL_TOKEN`, `GENESIS_ACTION_APPROVAL_TOKEN`, or `GENESIS_SIGNING_KEY`.
+The Python gateway never connects directly to registry files or databases. It validates the existing RevelaCode session, performs operator/owner checks where needed, then calls the Core-One HTTP API using the one shared server-only credential. Browser clients never receive `REVELAAI_CORE_SERVICE_TOKEN` or `GENESIS_SIGNING_KEY`. Users sign in once with their existing RevelaCode session; the Python gateway verifies that session, checks operator/owner allowlists and then calls Core-One with the shared server-side credential. No separate Genesis or owner/action password is entered by a user.

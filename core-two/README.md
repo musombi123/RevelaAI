@@ -29,7 +29,7 @@ go -C core-two build -o ./revela-mind ./cmd/revela-mind
 ./core-two/revela --daemon -repo-root .
 ```
 
-The combined launcher builds/starts the existing binaries without editing their source. Defaults are ZERO `127.0.0.1:8780`, ONE `127.0.0.1:8781`, and TWO `127.0.0.1:8782`. Set `USECT_ZERO_ADMIN_TOKEN`, `GENESIS_ADMIN_TOKEN`, and `MIND_ADMIN_TOKEN` in the runtime environment. Mind API mutations fail closed until `MIND_ADMIN_TOKEN` is configured; the combined launcher refuses to bind Mind outside loopback without it. Keep all listeners on loopback unless TLS, authentication, rate limiting, and a deployment review are in place.
+The combined launcher builds/starts the existing binaries without editing their source. Defaults are ZERO `127.0.0.1:8780`, ONE `127.0.0.1:8781`, and TWO `127.0.0.1:8782`. Set one `REVELAAI_CORE_SERVICE_TOKEN` in the server-side runtime environment and share that value with ZERO, Genesis and Mind. In production, Render supplies the same generated value to all four services through the `revelaa-core-auth` environment group. End users do not supply this credential: RevelaAI validates their existing RevelaCode login session, then authenticates to each core server-to-server. Keep all listeners on loopback unless TLS, authentication, rate limiting, and a deployment review are in place.
 
 The provider mesh reuses `REVELACODE_PROVIDER_URL` and `REVELACODE_PROVIDER_KEY`, the same provider credential names used by Core-One. `/v1/mind/key` only reports/queues a human-reviewed key request; it never returns or mints a provider secret.
 
@@ -44,11 +44,11 @@ The Mirror maintains byte cursors for Core-Zero audit events and Core-One event/
 - `GET /v1/mind/metrics`
 - `GET /v1/mind/evolutions`
 - `GET /v1/mind/learning` — deterministic human-feedback ledger
-- `POST /v1/mind/feedback` — record a reviewed merged/rejected/reverted/needs-work result; Mind token required
+- `POST /v1/mind/feedback` — record a reviewed merged/rejected/reverted/needs-work result; authenticated RevelaAI gateway required
 - `GET /v1/mind/tools/{name}/improvement`
 - `GET /v1/mind/stream` (SSE)
 - `GET|POST /v1/mind/key`
-- `/v1/genesis/*` is proxied to the existing Core-One service; `/v1/zero/*` is a namespaced proxy to the existing Core-Zero service. Proxy writes require Mind's own auth gate in addition to the upstream service's normal controls.
+- `/v1/genesis/*` is proxied to the existing Core-One service; `/v1/zero/*` is a namespaced proxy to the existing Core-Zero service. Core-Two accepts first-party API traffic only from the authenticated RevelaAI gateway using the shared service credential; it forwards that identity to ZERO and Genesis. The user's browser bearer session is never forwarded to a core.
 
 `openapi.yaml` is a Core-Two merged gateway contract. It records the existing Core-One and Core-Zero route families, preserves Core-Zero's original `/v1/*` contract as upstream, and adds the Mind endpoints and `/v1/zero/*` aliases. The original OpenAPI documents remain untouched.
 

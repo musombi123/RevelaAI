@@ -7,7 +7,7 @@ import (
 )
 
 func TestPublicMindHealthRemainsAvailableWithoutServiceToken(t *testing.T) {
-	t.Setenv("MIND_ADMIN_TOKEN", "")
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", "")
 	req := httptest.NewRequest(http.MethodGet, "/v1/mind/health", nil)
 	rec := httptest.NewRecorder()
 
@@ -19,7 +19,7 @@ func TestPublicMindHealthRemainsAvailableWithoutServiceToken(t *testing.T) {
 }
 
 func TestMindReadRoutesRequireTheServerSideServiceToken(t *testing.T) {
-	t.Setenv("MIND_ADMIN_TOKEN", "test-mind-secret")
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-revelaai-service-secret")
 	service := &Service{}
 
 	unauthorized := httptest.NewRequest(http.MethodGet, "/v1/zero/status", nil)
@@ -30,7 +30,7 @@ func TestMindReadRoutesRequireTheServerSideServiceToken(t *testing.T) {
 	}
 
 	authorized := httptest.NewRequest(http.MethodGet, "/v1/zero/status", nil)
-	authorized.Header.Set("X-Mind-Token", "test-mind-secret")
+	authorized.Header.Set("X-RevelaAI-Service-Token", "test-revelaai-service-secret")
 	authorizedRec := httptest.NewRecorder()
 	service.ServeHTTP(authorizedRec, authorized)
 	if authorizedRec.Code != http.StatusOK {

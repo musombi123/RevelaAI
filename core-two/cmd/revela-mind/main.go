@@ -35,8 +35,8 @@ func main() {
 	if splitErr != nil { log.Fatalf("invalid listen address %q: %v", *listen, splitErr) }
 	loopback := strings.EqualFold(host, "localhost")
 	if ip, parseErr := netip.ParseAddr(strings.Trim(host, "[]")); parseErr == nil && ip.IsLoopback() { loopback = true }
-	if !loopback && strings.TrimSpace(os.Getenv("MIND_ADMIN_TOKEN")) == "" {
-		log.Fatal("refusing a non-loopback listener without MIND_ADMIN_TOKEN; set a long random secret or bind to 127.0.0.1")
+	if !loopback && strings.TrimSpace(os.Getenv("REVELAAI_CORE_SERVICE_TOKEN")) == "" {
+		log.Fatal("refusing a non-loopback listener without REVELAAI_CORE_SERVICE_TOKEN; set a long random secret or bind to 127.0.0.1")
 	}
 	service, err := mind.NewService(root)
 	if err != nil { log.Fatal(err) }
@@ -46,7 +46,7 @@ func main() {
 	server := &http.Server{Addr:*listen, Handler:service.WithTelemetry(service), ReadHeaderTimeout:5*time.Second, ReadTimeout:30*time.Second, WriteTimeout:0, IdleTimeout:60*time.Second, MaxHeaderBytes:1<<20}
 	go func(){ <-ctx.Done(); shutdown,cancel:=context.WithTimeout(context.Background(),8*time.Second); defer cancel(); _=server.Shutdown(shutdown) }()
 	fmt.Fprintf(os.Stderr,"USECT-TWO %s listening on %s; model_free=true; daemon=%t; auto_merge=false\n",mind.Version,*listen,*daemon)
-	fmt.Fprintln(os.Stderr,"Evolutions are review-only. Set MIND_ADMIN_TOKEN for authenticated mutations; keep public exposure behind TLS and rate limits.")
+	fmt.Fprintln(os.Stderr,"Evolutions are review-only. Only the RevelaAI gateway is authorized for remote API access; keep public exposure behind TLS and rate limits.")
 	if err:=server.ListenAndServe();err!=nil&&err!=http.ErrServerClosed{log.Fatal(err)}
 }
 

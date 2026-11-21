@@ -3,9 +3,9 @@ from __future__ import annotations
 import os
 
 _CORE_ENV = {
-    "zero": (("USECT_ZERO_URL", "USECT_ZERO_BASE_URL"), ("USECT_ZERO_ADMIN_TOKEN",), "8780"),
-    "genesis": (("GENESIS_BASE_URL",), ("GENESIS_ADMIN_TOKEN", "GENESIS_TOKEN"), "8781"),
-    "mind": (("MIND_BASE_URL",), ("MIND_ADMIN_TOKEN",), "8782"),
+    "zero": (("USECT_ZERO_URL", "USECT_ZERO_BASE_URL"), "8780"),
+    "genesis": (("GENESIS_BASE_URL",), "8781"),
+    "mind": (("MIND_BASE_URL",), "8782"),
 }
 
 
@@ -26,7 +26,7 @@ def core_base_url(core: str, *, default: str = "") -> str:
     key = str(core or "").strip().lower()
     if key not in _CORE_ENV:
         raise ValueError("Unknown USECT core name.")
-    url_names, _, port = _CORE_ENV[key]
+    url_names, port = _CORE_ENV[key]
     for name in url_names:
         value = os.getenv(name, "").strip()
         if value:
@@ -36,14 +36,18 @@ def core_base_url(core: str, *, default: str = "") -> str:
     return (default or f"http://127.0.0.1:{port}").rstrip("/")
 
 
+def core_service_token() -> str:
+    """Return the single gateway-owned credential used for all internal core calls."""
+    return os.getenv("REVELAAI_CORE_SERVICE_TOKEN", "").strip()
+
+
 def core_admin_token(core: str) -> str:
-    """Resolve the server-side administrative token without exposing it to callers."""
+    """Backward-compatible alias; all cores now share one gateway service credential."""
     key = str(core or "").strip().lower()
     if key not in _CORE_ENV:
         raise ValueError("Unknown USECT core name.")
-    _, names, _ = _CORE_ENV[key]
-    return next((os.getenv(name, "").strip() for name in names if os.getenv(name, "").strip()), "")
+    return core_service_token()
 
 
 def core_is_configured(core: str) -> bool:
-    return bool(core_base_url(core) and core_admin_token(core))
+    return bool(core_base_url(core) and core_service_token())

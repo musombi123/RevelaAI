@@ -114,7 +114,7 @@ def test_mind_diagnostic_reads_forward_the_server_side_service_token(monkeypatch
     monkeypatch.setenv("USECT_ZERO_BASE_URL", "http://127.0.0.1:8780")
     monkeypatch.setenv("GENESIS_BASE_URL", "http://127.0.0.1:8781")
     monkeypatch.setenv("MIND_BASE_URL", "http://127.0.0.1:8782")
-    monkeypatch.setenv("MIND_ADMIN_TOKEN", "internal-mind-test")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "internal-mind-test")
     observed = {}
 
     def fake_safe_fetch(base, path, *, headers=None):
@@ -127,10 +127,10 @@ def test_mind_diagnostic_reads_forward_the_server_side_service_token(monkeypatch
     core_mesh._dashboard_snapshot()
 
     assert observed["/v1/mind/health"] == {}
-    assert observed["/v1/zero/status"] == {"X-Mind-Token": "internal-mind-test"}
-    assert observed["/v1/mind/metrics"] == {"X-Mind-Token": "internal-mind-test"}
-    assert observed["/v1/mind/evolutions"] == {"X-Mind-Token": "internal-mind-test"}
-    assert observed["/v1/mind/learning"] == {"X-Mind-Token": "internal-mind-test"}
+    assert observed["/v1/zero/status"] == {"X-RevelaAI-Service-Token": "internal-mind-test"}
+    assert observed["/v1/mind/metrics"] == {"X-RevelaAI-Service-Token": "internal-mind-test"}
+    assert observed["/v1/mind/evolutions"] == {"X-RevelaAI-Service-Token": "internal-mind-test"}
+    assert observed["/v1/mind/learning"] == {"X-RevelaAI-Service-Token": "internal-mind-test"}
 
 
 def test_mind_unavailable_is_explicit_and_normal_chat_stays_available(monkeypatch):
@@ -192,7 +192,7 @@ def _valid_mind_foundry_candidate():
 
 def test_mind_foundry_candidate_bridge_forwards_metadata_only(monkeypatch):
     monkeypatch.setenv("MIND_BASE_URL", "http://127.0.0.1:8782")
-    monkeypatch.setattr(core_mesh, "_upstream_headers", lambda **kwargs: {"X-Mind-Token": "internal-test"})
+    monkeypatch.setattr(core_mesh, "_upstream_headers", lambda **kwargs: {"X-RevelaAI-Service-Token": "internal-test"})
     seen = {}
 
     def fake_request(base, path, **kwargs):
@@ -247,7 +247,7 @@ def test_mind_foundry_candidate_bridge_rejects_source_code_and_bad_hash(monkeypa
 
 def test_mind_evolution_proposal_is_explicitly_targeted_at_core_one(monkeypatch):
     monkeypatch.setenv("MIND_BASE_URL", "http://127.0.0.1:8782")
-    monkeypatch.setattr(core_mesh, "_upstream_headers", lambda **kwargs: {"X-Mind-Token": "internal-test"})
+    monkeypatch.setattr(core_mesh, "_upstream_headers", lambda **kwargs: {"X-RevelaAI-Service-Token": "internal-test"})
     monkeypatch.setattr(
         core_mesh,
         "_request_json",
@@ -383,14 +383,14 @@ def test_reachable_registry_with_one_active_signed_tool_reports_dispatch_readine
 
 
 def test_zero_catalogue_is_registered_and_dispatcher_readiness_uses_live_core_and_brain_credential(monkeypatch):
-    monkeypatch.setenv("USECT_ZERO_BRAIN_TOKEN", "scoped-brain-test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "scoped-brain-test-token")
     monkeypatch.setattr(core_mesh, "_safe_fetch", _mesh_probe_payloads({"tools": [], "count": 0}))
 
     snapshot = core_mesh._dashboard_snapshot()
     configuration = snapshot["configuration"]
 
     assert configuration["zero_enabled"] is True
-    assert configuration["zero_brain_dispatcher_enabled"] is True
+    assert configuration["zero_gateway_dispatcher_enabled"] is True
     assert configuration["zero_tool_dispatcher_ready"] is True
     assert configuration["zero_catalogue_tool_count"] == 9
     assert configuration["zero_read_only_tool_count"] == 4
@@ -398,7 +398,7 @@ def test_zero_catalogue_is_registered_and_dispatcher_readiness_uses_live_core_an
 
 
 def test_zero_dispatcher_is_not_reported_ready_when_core_health_is_unavailable(monkeypatch):
-    monkeypatch.setenv("USECT_ZERO_BRAIN_TOKEN", "scoped-brain-test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "scoped-brain-test-token")
 
     def fake_safe_fetch(_base, path, *, headers=None):
         if path == "/v1/health":
@@ -409,6 +409,6 @@ def test_zero_dispatcher_is_not_reported_ready_when_core_health_is_unavailable(m
     snapshot = core_mesh._dashboard_snapshot()
     configuration = snapshot["configuration"]
 
-    assert configuration["zero_brain_dispatcher_enabled"] is True
+    assert configuration["zero_gateway_dispatcher_enabled"] is True
     assert configuration["zero_tool_dispatcher_ready"] is False
     assert snapshot["cores"]["zero"]["reachable"] is False

@@ -16,7 +16,7 @@ from urllib.parse import quote, urlsplit
 
 import requests
 
-from services.core_config import core_admin_token, core_base_url
+from services.core_config import core_service_token, core_base_url
 
 logger = logging.getLogger("revelaai.genesis_tools")
 _MAX_RESPONSE_BYTES = 1_000_000
@@ -63,7 +63,7 @@ def _configuration() -> tuple[str, dict[str, str]]:
     # through the same server-side configuration used by Core Mesh; individual
     # tool manifests never carry endpoint URLs.
     raw_base = str(core_base_url("genesis") or "").strip().rstrip("/")
-    token = core_admin_token("genesis")
+    token = core_service_token()
     if not raw_base:
         raise GenesisToolRegistryError(
             "Genesis is unavailable: the Core-One service connection has not been provisioned.",
@@ -71,7 +71,7 @@ def _configuration() -> tuple[str, dict[str, str]]:
             status_code=503,
         )
     if not token:
-        raise GenesisToolRegistryError("Genesis tool access is not configured.", code="genesis_admin_token_not_configured", status_code=503)
+        raise GenesisToolRegistryError("Genesis tool access is not configured.", code="core_service_token_not_configured", status_code=503)
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_base):
         raise GenesisToolRegistryError("Genesis service URL is invalid.", code="genesis_url_invalid", status_code=503)
 
@@ -127,12 +127,12 @@ def _configuration() -> tuple[str, dict[str, str]]:
             raise GenesisToolRegistryError("Public Genesis hosts must use HTTPS.", code="genesis_url_tls_required", status_code=503)
 
     base = base.rstrip("/")
-    return base, {"Accept": "application/json", "X-Genesis-Token": token}
+    return base, {"Accept": "application/json", "X-RevelaAI-Service-Token": token}
 
 def _request(path: str, *, method: str = "GET", payload: dict[str, Any] | None = None, extra_headers: dict[str, str] | None = None, timeout: float = _TIMEOUT_SECONDS) -> dict[str, Any]:
     base, headers = _configuration()
     for key, value in (extra_headers or {}).items():
-        if key not in {"X-Genesis-Owner-Approval", "X-Genesis-Action-Approval"}:
+        if key not in {"X-RevelaAI-Actor-ID", "X-RevelaAI-Owner-Approved", "X-RevelaAI-Action-Confirmed"}:
             raise GenesisToolRegistryError("Unsupported Genesis elevated-operation header.", code="invalid_elevated_header", status_code=400)
         if value:
             headers[key] = value
@@ -432,17 +432,19 @@ def activate_signed_tool(
     artifact_hash: str,
     *,
     owner_approval_required: bool = True,
+    actor_user_id: str = "",
 ) -> dict[str, Any]:
-    """Activate a signed version; elevated owner credentials are Tier 1-2 only."""
+    """Activate a signed version after the gateway verifies the logged-in owner."""
     if not _NAME_RE.fullmatch(str(name or "")) or not _VERSION_RE.fullmatch(str(version or "")) or not _ARTIFACT_HASH_RE.fullmatch(str(artifact_hash or "")):
         raise GenesisToolRegistryError("Invalid Genesis artifact reference.", code="invalid_artifact_reference", status_code=400)
     headers: dict[str, str] = {}
     payload: dict[str, Any] = {}
     if owner_approval_required:
-        owner_token = str(os.getenv("GENESIS_OWNER_APPROVAL_TOKEN") or "").strip()
-        if not owner_token:
-            raise GenesisToolRegistryError("Owner approval is not configured; activation remains disabled.", code="owner_approval_not_configured", status_code=503)
-        headers["X-Genesis-Owner-Approval"] = owner_token
+        actor_user_id = str(actor_user_id or "").strip()
+        if not actor_user_id or len(actor_user_id) > 128:
+            raise GenesisToolRegistryError("A verified RevelaCode owner identity is required for Tier 1-2 activation.", code="owner_identity_required", status_code=403)
+        headers["X-RevelaAI-Actor-ID"] = actor_user_id
+        headers["X-RevelaAI-Owner-Approved"] = "true"
         payload["owner_approval_hash"] = artifact_hash
     return _request(
         "/v1/genesis/registry/tools/" + quote(name, safe="") + "/" + quote(version, safe="") + "/" + quote(artifact_hash, safe="") + "/activate",
@@ -465,17 +467,19 @@ def rollback_signed_tool(
     artifact_hash: str,
     *,
     owner_approval_required: bool = True,
+    actor_user_id: str = "",
 ) -> dict[str, Any]:
     if not _NAME_RE.fullmatch(str(name or "")) or not _VERSION_RE.fullmatch(str(version or "")) or not _ARTIFACT_HASH_RE.fullmatch(str(artifact_hash or "")):
         raise GenesisToolRegistryError("Invalid Genesis artifact reference.", code="invalid_artifact_reference", status_code=400)
     payload: dict[str, Any] = {"version": version, "artifact_hash": artifact_hash}
     headers: dict[str, str] = {}
     if owner_approval_required:
-        owner_token = str(os.getenv("GENESIS_OWNER_APPROVAL_TOKEN") or "").strip()
-        if not owner_token:
-            raise GenesisToolRegistryError("Owner approval is not configured; rollback remains disabled.", code="owner_approval_not_configured", status_code=503)
+        actor_user_id = str(actor_user_id or "").strip()
+        if not actor_user_id or len(actor_user_id) > 128:
+            raise GenesisToolRegistryError("A verified RevelaCode owner identity is required for Tier 1-2 rollback.", code="owner_identity_required", status_code=403)
         payload["owner_approval_hash"] = artifact_hash
-        headers["X-Genesis-Owner-Approval"] = owner_token
+        headers["X-RevelaAI-Actor-ID"] = actor_user_id
+        headers["X-RevelaAI-Owner-Approved"] = "true"
     return _request(
         "/v1/genesis/registry/tools/" + quote(name, safe="") + "/rollback",
         method="POST",
@@ -500,13 +504,14 @@ def confirm_tier2_action(
     artifact_hash: str,
     arguments: dict[str, Any],
     *,
-    action_approval_token: str,
+    actor_user_id: str,
 ) -> dict[str, Any]:
-    """Issue a one-use confirmation for exact Tier 2 arguments after an operator action."""
+    """Issue a one-use confirmation after an authenticated owner confirms exact Tier 2 arguments."""
     if not _NAME_RE.fullmatch(str(name or "")) or not _VERSION_RE.fullmatch(str(version or "")) or not _ARTIFACT_HASH_RE.fullmatch(str(artifact_hash or "")):
         raise GenesisToolRegistryError("Invalid Genesis artifact reference.", code="invalid_artifact_reference", status_code=400)
-    if not action_approval_token:
-        raise GenesisToolRegistryError("A separate per-action human approval credential is required.", code="action_approval_required", status_code=403)
+    actor_user_id = str(actor_user_id or "").strip()
+    if not actor_user_id or len(actor_user_id) > 128:
+        raise GenesisToolRegistryError("A verified RevelaCode owner identity is required for Tier 2 confirmation.", code="owner_identity_required", status_code=403)
     try:
         raw = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     except (TypeError, ValueError):
@@ -523,7 +528,11 @@ def confirm_tier2_action(
         path,
         method="POST",
         payload={"arguments": arguments},
-        extra_headers={"X-Genesis-Action-Approval": action_approval_token},
+        extra_headers={
+            "X-RevelaAI-Actor-ID": actor_user_id,
+            "X-RevelaAI-Owner-Approved": "true",
+            "X-RevelaAI-Action-Confirmed": "true",
+        },
         timeout=15.0,
     )
 
