@@ -19,7 +19,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import requests
 
-from services.core_config import core_base_url, core_admin_token
+from services.core_config import core_base_url, core_service_token
 from services.usect_zero_client import is_enabled as usect_zero_is_enabled
 from ai.usect_zero_tools import TOOL_CATALOG as ZERO_TOOL_CATALOG
 
@@ -164,17 +164,15 @@ def _safe_fetch(base: str, path: str, *, headers: dict[str, str] | None = None) 
 
 
 def _upstream_headers(*, include_genesis: bool = False, mutation: bool = False) -> dict[str, str]:
-    headers: dict[str, str] = {}
-    if include_genesis:
-        token = core_admin_token("genesis")
-        if token:
-            headers["X-Genesis-Token"] = token
-    if mutation:
-        token = core_admin_token("mind")
-        if not token:
-            raise CoreMeshError("MIND_ADMIN_TOKEN is not configured on the RevelaAI service.", status_code=503, code="mind_admin_token_not_configured")
-        headers["X-Mind-Token"] = token
-    return headers
+    """Attach the one server-only RevelaAI identity to every core request."""
+    token = core_service_token()
+    if not token:
+        raise CoreMeshError(
+            "REVELAAI_CORE_SERVICE_TOKEN is not configured on the RevelaAI gateway.",
+            status_code=503,
+            code="core_service_token_not_configured",
+        )
+    return {"X-RevelaAI-Service-Token": token}
 
 
 def _is_online(data: dict) -> bool:
@@ -195,8 +193,8 @@ def _dashboard_snapshot() -> dict:
     one_base = _base_url("GENESIS_BASE_URL", "")
     mind_base = _base_url("MIND_BASE_URL", "http://127.0.0.1:8782")
     genesis_headers = _upstream_headers(include_genesis=True)
-    mind_token = core_admin_token("mind")
-    mind_headers = {"X-Mind-Token": mind_token} if mind_token else None
+    mind_token = core_service_token()
+    mind_headers = {"X-RevelaAI-Service-Token": mind_token} if mind_token else None
 
     # All probes are read-only. Mind's proxy is the shared path for detailed
     # Core-One/Core-Zero state where the daemons are deployed separately.
@@ -240,17 +238,14 @@ def _dashboard_snapshot() -> dict:
     zero_online = _is_online(zero_health)
     one_online = _is_online(one_health) and _is_online(one_status)
     two_online = _is_online(two_health)
-    zero_brain_credential_configured = bool(
-        os.getenv("USECT_ZERO_BRAIN_TOKEN", "").strip()
-        or os.getenv("USECT_ZERO_BRAIN_API_KEY", "").strip()
-    )
+    core_service_credential_configured = bool(core_service_token())
     zero_read_only_tool_count = sum(
         1 for item in ZERO_TOOL_CATALOG
         if str(item.get("scope") or "").endswith(":read")
     )
     zero_action_tool_count = max(0, len(ZERO_TOOL_CATALOG) - zero_read_only_tool_count)
     zero_dispatcher_enabled = bool(
-        usect_zero_is_enabled() and zero_brain_credential_configured
+        usect_zero_is_enabled() and core_service_credential_configured
     )
     zero_dispatcher_ready = bool(zero_online and zero_dispatcher_enabled)
     # Keep registry reachability separate from signing readiness. An empty but
@@ -379,19 +374,15 @@ def _dashboard_snapshot() -> dict:
             "feedback_count": learning_count,
         },
         "configuration": {
-            # Render automatically links the core HTTPS URL and generated brain credential through
-            # the Blueprint. Do not require a manually provisioned developer key,
-            # duplicated URL alias, feature flag, or timeout override.
-            "zero_admin_token_configured": bool(core_admin_token("zero")),
-            "zero_brain_token_configured": zero_brain_credential_configured,
+            # One Render environment group provisions the only internal core credential.
+            # The user's existing RevelaAI login/JWT remains separate and is never forwarded.
+            "core_service_token_configured": core_service_credential_configured,
             "zero_enabled": usect_zero_is_enabled(),
             "zero_brain_dispatcher_enabled": zero_dispatcher_enabled,
             "zero_tool_dispatcher_ready": zero_dispatcher_ready,
             "zero_catalogue_tool_count": len(ZERO_TOOL_CATALOG),
             "zero_read_only_tool_count": zero_read_only_tool_count,
             "zero_action_tool_count": zero_action_tool_count,
-            "zero_admin_actions_ready": bool(core_admin_token("zero")),
-            "genesis_proxy_credential_configured": bool(os.getenv("GENESIS_ADMIN_TOKEN") or os.getenv("GENESIS_TOKEN")),
             "genesis_orchestrator_tools_enabled": orchestrator_tools_enabled,
             "genesis_signing_key_configured": genesis_signing_key_state,
             "genesis_registry_available": registry_available,
@@ -405,7 +396,6 @@ def _dashboard_snapshot() -> dict:
                 and registry_active_count > 0
             ),
             "active_signed_tools_count": registry_active_count,
-            "write_credentials_configured": bool(core_admin_token("mind")),
             "core_mesh_operator_allowlist_configured": bool((os.getenv("CORE_MESH_ADMIN_USER_IDS") or os.getenv("META_ENGINEER_ADMIN_USER_IDS") or "").strip()),
         },
     }
@@ -429,7 +419,7 @@ def _core_probe(base: str, path: str, label: str, *, headers: dict[str, str] | N
         }
     reason = str(result.get("reason") or "probe_failed")
     if reason in {"upstream_http_401", "upstream_http_403"}:
-        message = f"{label} is running but rejected the gateway credential. Re-link the matching server-side token."
+        message = f"{label} is running but rejected the gateway credential. Check that the shared gateway credential is attached to every core service."
     elif reason == "core_service_unreachable":
         message = f"{label} has a configured HTTPS URL but did not respond. A free Render service may be waking from idle; check its latest deploy and retry after startup."
     elif reason == "core_service_not_configured":
@@ -453,9 +443,9 @@ def get_core_mesh_configuration_health() -> dict:
     mind_probe = _core_probe(mind_url, "/v1/mind/health", "Infinite Mind")
     genesis_health = _safe_fetch(genesis_url, "/v1/genesis/health") if genesis_url else {}
     genesis_signing = genesis_health.get("signing_key_configured")
-    genesis_token = core_admin_token("genesis")
+    genesis_token = core_service_token()
     genesis_status_probe = (
-        _safe_fetch(genesis_url, "/v1/genesis/status", headers={"X-Genesis-Token": genesis_token})
+        _safe_fetch(genesis_url, "/v1/genesis/status", headers={"X-RevelaAI-Service-Token": genesis_token})
         if genesis_url and genesis_token else {"reason": "credential_or_url_missing"}
     )
     genesis_token_invalid = genesis_status_probe.get("reason") in {"upstream_http_401", "upstream_http_403"}
@@ -478,16 +468,10 @@ def get_core_mesh_configuration_health() -> dict:
             "message": "The ZERO adapter is enabled." if usect_zero_is_enabled() else "Set USECT_ZERO_ENABLED=true on the RevelaAI gateway to activate the scoped ZERO adapter.",
         },
         {
-            "name": "USECT_ZERO_BRAIN_TOKEN",
-            "service": "RevelaAI gateway + usect-zero-core-free",
-            "configured": bool(os.getenv("USECT_ZERO_BRAIN_TOKEN", "").strip() or os.getenv("USECT_ZERO_BRAIN_API_KEY", "").strip()),
-            "message": "The gateway has the scoped ZERO brain credential. Its value must be linked from usect-zero-core-free with Render fromService; this presence check does not reveal or compare the secret." if (os.getenv("USECT_ZERO_BRAIN_TOKEN", "").strip() or os.getenv("USECT_ZERO_BRAIN_API_KEY", "").strip()) else "Missing on RevelaAI: scoped ZERO tools used by the user-side AI cannot authenticate. Link USECT_ZERO_BRAIN_TOKEN from usect-zero-core-free using Render fromService.",
-        },
-        {
-            "name": "USECT_ZERO_ADMIN_TOKEN",
-            "service": "RevelaAI gateway + usect-zero-core-free",
-            "configured": bool(core_admin_token("zero")),
-            "message": "The gateway has the ZERO admin credential; it must be the same service-linked value configured on usect-zero-core-free." if core_admin_token("zero") else "Missing on RevelaAI: protected ZERO administration cannot authenticate. Link USECT_ZERO_ADMIN_TOKEN from usect-zero-core-free.",
+            "name": "REVELAAI_CORE_SERVICE_TOKEN",
+            "service": "RevelaAI gateway and all USECT cores",
+            "configured": bool(core_service_token()),
+            "message": "The shared gateway credential is configured for first-party core calls." if core_service_token() else "Missing on RevelaAI: configure REVELAAI_CORE_SERVICE_TOKEN once and attach the Render environment group to ZERO, Genesis and Infinite Mind.",
         },
         {
             "name": "GENESIS_BASE_URL",
@@ -496,22 +480,6 @@ def get_core_mesh_configuration_health() -> dict:
             "message": genesis_health_probe["message"],
             "probe_status": "reachable" if genesis_health_probe["reachable"] else "unavailable",
             "probe_reason": genesis_health_probe["reason"],
-        },
-        {
-            "name": "GENESIS_ADMIN_TOKEN (or GENESIS_TOKEN)",
-            "service": "RevelaAI gateway + genesis-core-one-free",
-            "configured": bool(genesis_token),
-            "valid": False if genesis_token_invalid else (True if genesis_token_verified else None),
-            "unknown": bool(genesis_token and not genesis_token_verified and not genesis_token_invalid),
-            "message": (
-                "Genesis accepted the gateway token on its authenticated status route."
-                if genesis_token_verified else
-                "Genesis rejected the gateway token. Re-link the exact GENESIS_ADMIN_TOKEN value from genesis-core-one-free."
-                if genesis_token_invalid else
-                "The gateway has a token, but equality cannot be verified until Genesis routing is healthy. Use the automatic Render Blueprint service link."
-                if genesis_token else
-                "Missing on RevelaAI: Genesis status, signed registry and invention proxy requests cannot authenticate. Link GENESIS_ADMIN_TOKEN from genesis-core-one-free in the Blueprint."
-            ),
         },
         {
             "name": "GENESIS_SIGNING_KEY",
@@ -535,12 +503,6 @@ def get_core_mesh_configuration_health() -> dict:
             "probe_reason": mind_probe["reason"],
         },
         {
-            "name": "MIND_ADMIN_TOKEN",
-            "service": "RevelaAI gateway + infinite-mind-core-free",
-            "configured": bool(core_admin_token("mind")),
-            "message": "The gateway has the Mind mutation credential; Render fromService must link the matching value from infinite-mind-core-free." if core_admin_token("mind") else "Missing on RevelaAI: Mind mutation requests cannot authenticate. Link MIND_ADMIN_TOKEN from infinite-mind-core-free.",
-        },
-        {
             "name": "CORE_MESH_ADMIN_USER_IDS (or META_ENGINEER_ADMIN_USER_IDS)",
             "service": "RevelaAI gateway",
             "configured": bool((os.getenv("CORE_MESH_ADMIN_USER_IDS") or os.getenv("META_ENGINEER_ADMIN_USER_IDS") or "").strip()),
@@ -558,13 +520,13 @@ def get_core_mesh_configuration_health() -> dict:
             "reason": (
                 str(genesis_health_probe.get("reason") or "core_service_not_configured")
                 if not genesis_url or not genesis_health_probe.get("reachable") else
-                "genesis_token_missing" if not genesis_token else
+                "core_service_token_missing" if not genesis_token else
                 str(genesis_status_probe.get("reason") or "") or None
             ),
             "message": (
                 "Genesis health and authenticated status both responded."
                 if genesis_reachable else
-                "Genesis health responded, but its authenticated status route did not. Check GENESIS_ADMIN_TOKEN and the automatic Blueprint link."
+                "Genesis health responded, but its authenticated status route did not. Check the shared RevelaAI gateway credential and its Render environment group."
                 if genesis_health_probe["reachable"] else genesis_health_probe["message"]
             ),
         },
@@ -578,7 +540,7 @@ def get_core_mesh_configuration_health() -> dict:
         "unknown_variable_names": unknown,
         "items": checks,
         "core_probes": core_probes,
-        "note": "No secret values are returned. A configured variable is not proof of token equality unless Render fromService links the core's value. A reachable health endpoint is not proof of end-to-end production readiness.",
+        "note": "No secret values are returned. One shared environment-group credential is used by RevelaAI and all three cores. A reachable health endpoint is not proof of end-to-end production readiness.",
     }
 
 
@@ -613,8 +575,8 @@ def propose_genesis_invention(demand: str, country: str = "KE", language: str = 
     demand = str(demand or "").strip()
     if not 3 <= len(demand) <= 500:
         raise CoreMeshError("Demand must contain between 3 and 500 characters.", status_code=400, code="invalid_invention_demand")
-    if not (os.getenv("GENESIS_ADMIN_TOKEN") or os.getenv("GENESIS_TOKEN")):
-        raise CoreMeshError("GENESIS_ADMIN_TOKEN is not configured on the RevelaAI service.", status_code=503, code="genesis_admin_token_not_configured")
+    if not (core_service_token()):
+        raise CoreMeshError("REVELAAI_CORE_SERVICE_TOKEN is not configured on the RevelaAI service.", status_code=503, code="core_service_token_not_configured")
     genesis_base = _base_url("GENESIS_BASE_URL", "")
     try:
         payload = _request_json(
@@ -644,7 +606,7 @@ def propose_genesis_invention(demand: str, country: str = "KE", language: str = 
 
 def _genesis_request(path: str, *, method: str = "GET", payload: dict | None = None, timeout: float = 8.0) -> dict:
     """Call Genesis with server-only credentials and a consistent unavailable error."""
-    if not (os.getenv("GENESIS_ADMIN_TOKEN") or os.getenv("GENESIS_TOKEN")):
+    if not (core_service_token()):
         raise CoreMeshError(
             "Genesis is unavailable because the server-to-server credential is not configured.",
             status_code=503,
@@ -817,7 +779,7 @@ def compile_genesis_rvx(source: str) -> dict:
 
 def iter_genesis_events(*, max_events: int = 100):
     """Yield bounded SSE event objects from Genesis; callers control reconnects."""
-    if not (os.getenv("GENESIS_ADMIN_TOKEN") or os.getenv("GENESIS_TOKEN")):
+    if not (core_service_token()):
         raise CoreMeshError(
             "Genesis is unavailable because the server-to-server credential is not configured.",
             status_code=503,
