@@ -79,7 +79,7 @@ _GEO_DEPENDENT_QUERY = re.compile(
 _GLOBAL_SCOPE_QUERY = re.compile(r"\b(?:global(?:ly)?|worldwide|international(?:ly)?|across countries)\b", re.I)
 _TIME_WINDOW = re.compile(r"\b(?:over\s+the\s+|during\s+the\s+|within\s+the\s+|in\s+the\s+)?(?:last|past|previous)\s+(\d{1,3})\s+(hours?|hrs?|days?|weeks?)\b", re.I)
 _SHORT_TIME_WINDOW = re.compile(
-    r"\b(?:last|past|previous)\s+(?:a|an|one)\s+(hour|day|week|month)\b",
+    r"\b(?:last|past|previous)\s+(?:(?:a|an|one)\s+)?(hour|day|week|month)\b",
     re.I,
 )
 _CUSTOM_DATE_RANGE = re.compile(
