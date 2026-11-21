@@ -72,6 +72,7 @@ def _public_research_metadata(result: dict[str, Any]) -> dict[str, Any] | None:
             "updated_at": item.get("updated_at"),
             "retrieved_at": item.get("retrieved_at"),
             "discovered_at": item.get("discovered_at"),
+            "provider_page_age": item.get("provider_page_age"),
             "source_type": str(item.get("source_type") or "web")[:60],
             "source_classification": str(item.get("source_classification") or "")[:80],
             "relevance_score": item.get("relevance_score"),
