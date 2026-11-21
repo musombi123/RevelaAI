@@ -47,11 +47,17 @@ services:
       # Model-provider secret remains server-side; the API base URL has a safe source default.
       - key: GEMINI_API_KEY
         sync: false
-      # Optional real-time web/news providers; credentials stay server-side.
+      # Optional real-time web/news providers; all credentials stay server-side.
+      # Tavily is preferred; SerpAPI is called as a fallback when Tavily is unavailable or empty.
+      - key: TAVILY_API_KEY
+        sync: false
       - key: SERPAPI_API_KEY
         sync: false
-      - key: BRAVE_SEARCH_API_KEY
-        sync: false
+      - key: TAVILY_SEARCH_DEPTH
+        value: "basic"
+      # Maximum paid-provider query calls per search batch; keyless feeds still search all queries.
+      - key: REVELAAI_API_PROVIDER_QUERIES_PER_BATCH
+        value: "1"
       # Optional self-hosted Bing-compatible proxy. The retired classic Bing
       # Search REST endpoint is intentionally not called by the application.
       - key: BING_SEARCH_API_ENDPOINT
