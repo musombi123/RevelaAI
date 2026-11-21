@@ -221,7 +221,11 @@ def resolve_research_location(
         explicit_city = explicit_city.title()
 
     city_key = explicit_city.casefold()
-    known_city = _CITY_COUNTRY.get(city_key)
+    explicit_city_info = _CITY_COUNTRY.get(city_key)
+    saved_city_info = _CITY_COUNTRY.get(
+        str(supplied.get("city") or supplied.get("locality") or "").casefold()
+    )
+    known_city = explicit_city_info or saved_city_info
     authorized_coordinates = None
     if supplied.get("permission_granted") is True and supplied.get("source") == "browser_permission":
         try:
@@ -238,8 +242,8 @@ def resolve_research_location(
         resolved_country = explicit_country
         source = "explicit_query"
         confidence = "high"
-    elif known_city:
-        resolved_country = known_city[0]
+    elif explicit_city_info:
+        resolved_country = explicit_city_info[0]
         source = "explicit_query"
         confidence = "high"
     elif supplied.get("country_code") or supplied.get("country"):
@@ -250,6 +254,10 @@ def resolve_research_location(
         resolved_country = "GLOBAL"
         source = "browser_permission"
         confidence = "high"
+    elif saved_city_info:
+        resolved_country = saved_city_info[0]
+        source = str(supplied.get("source") or "user_selected")
+        confidence = str(supplied.get("confidence") or "high")
     elif country and country_code(country) != "GLOBAL":
         resolved_country = country_code(country)
         source = "user_selected"
@@ -1238,7 +1246,7 @@ def run_deep_research(
         "runtime_status": "connected",
         "status": "sufficient_source_coverage" if enough else "partial_evidence" if qualified else "no_evidence",
         "research_executed": bool(all_attempted),
-        "research_complete": bool(all_attempted),
+        "research_complete": bool(enough),
         "query": question,
         "topic": plan["topic"],
         "research_plan": plan,
