@@ -378,7 +378,7 @@ def _dashboard_snapshot() -> dict:
             # The user's existing RevelaAI login/JWT remains separate and is never forwarded.
             "core_service_token_configured": core_service_credential_configured,
             "zero_enabled": usect_zero_is_enabled(),
-            "zero_brain_dispatcher_enabled": zero_dispatcher_enabled,
+            "zero_gateway_dispatcher_enabled": zero_dispatcher_enabled,
             "zero_tool_dispatcher_ready": zero_dispatcher_ready,
             "zero_catalogue_tool_count": len(ZERO_TOOL_CATALOG),
             "zero_read_only_tool_count": zero_read_only_tool_count,
