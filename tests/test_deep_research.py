@@ -888,3 +888,45 @@ def test_brave_page_age_becomes_usable_only_after_original_page_inspection():
     )
     assert status == "within_requested_window"
     assert keep is True
+
+
+def test_geography_dependent_strike_research_requires_explicit_or_saved_region(monkeypatch):
+    monkeypatch.delenv("REVELAAI_DEFAULT_COUNTRY", raising=False)
+    location = research.resolve_research_location(
+        "Research university staff strike over the past 24 hours"
+    )
+    assert location["requires_location"] is True
+    result = research.run_deep_research(
+        "Research university staff strike over the past 24 hours"
+    )
+    assert result["status"] == "location_required"
+    assert result["research_executed"] is False
+
+
+def test_explicit_global_scope_does_not_require_a_local_location(monkeypatch):
+    monkeypatch.delenv("REVELAAI_DEFAULT_COUNTRY", raising=False)
+    location = research.resolve_research_location(
+        "Compare university staff strikes worldwide over the past 24 hours"
+    )
+    assert location["requires_location"] is False
+    assert location["country"] == "GLOBAL"
+
+
+def test_research_metadata_helper_preserves_provider_page_age_separately():
+    from fastapi_routes.chat import _public_research_metadata
+
+    metadata = _public_research_metadata({
+        "orchestrator": {
+            "online": {
+                "sources": [{
+                    "title": "Freshness hint only",
+                    "url": "https://news.example.org/article",
+                    "provider_page_age": "2 hours ago",
+                    "published_at": None,
+                    "updated_at": None,
+                }]
+            }
+        }
+    })
+    assert metadata["sources"][0]["provider_page_age"] == "2 hours ago"
+    assert metadata["sources"][0]["published_at"] is None
