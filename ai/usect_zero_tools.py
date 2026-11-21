@@ -417,16 +417,13 @@ def execute_tool(operation: str, arguments: dict[str, Any] | None = None) -> dic
         })
         return result
 
-    # Match the canonical Render Blueprint name and retain the legacy alias.
-    api_key = (
-        os.getenv("USECT_ZERO_BRAIN_TOKEN", "").strip()
-        or os.getenv("USECT_ZERO_BRAIN_API_KEY", "").strip()
-    )
-    if not api_key:
+    # First-party AI tools use the same gateway-owned core credential as the
+    # other cores; the operation scope is asserted separately by this allowlisted dispatcher.
+    if not os.getenv("REVELAAI_CORE_SERVICE_TOKEN", "").strip():
         result.update({
             "status": "unavailable",
-            "error_code": "usect_zero_brain_token_missing",
-            "message": "Scoped USECT-ZERO tool access is unavailable for this operation.",
+            "error_code": "revelaai_core_service_token_missing",
+            "message": "RevelaAI internal core authentication is not configured.",
         })
         return result
 
@@ -471,7 +468,7 @@ def execute_tool(operation: str, arguments: dict[str, Any] | None = None) -> dic
             method,
             spec["path"],
             body=body,
-            api_key=api_key,
+            gateway_scope=spec["scope"],
             admin=False,
         )
         safe_payload = _scan_summary(reply.payload) if operation == "scan" and isinstance(reply.payload, dict) else _sanitize(reply.payload)
