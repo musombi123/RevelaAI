@@ -1165,7 +1165,7 @@ class Orchestrator:
                     query,
                 ),
                 "sources": sources,
-                "source_count": len(sources),
+                "source_count": result.get("source_count", len(sources)),
                 "realtime": result.get(
                     "realtime",
                     realtime,
@@ -1180,6 +1180,23 @@ class Orchestrator:
                 "provider": result.get(
                     "provider"
                 ),
+                "research_executed": result.get("research_executed", False),
+                "research_complete": result.get("research_complete", False),
+                "topic": result.get("topic"),
+                "research_plan": result.get("research_plan"),
+                "queries_executed": result.get("queries_executed", []),
+                "providers_used": result.get("providers_used", []),
+                "provider_count": result.get("provider_count", 0),
+                "provider_failures": result.get("provider_failures", []),
+                "location": result.get("location"),
+                "time_window": result.get("time_window"),
+                "progress": result.get("progress", []),
+                "inspected_source_count": result.get("inspected_source_count", 0),
+                "independent_domain_count": result.get("independent_domain_count", 0),
+                "excluded_sources": result.get("excluded_sources", []),
+                "limitations": result.get("limitations", []),
+                "errors": result.get("errors", []),
+                "duration_ms": result.get("duration_ms"),
                 "error": result.get(
                     "error"
                 ),
