@@ -14,8 +14,8 @@ def test_diagnostics_intent_selects_the_named_read_only_tool():
 
 
 def test_diagnostics_dispatch_uses_scoped_key_not_admin_channel(monkeypatch):
-    monkeypatch.setenv("USECT_ZERO_BRAIN_TOKEN", "scoped-brain-key")
-    monkeypatch.setenv("USECT_ZERO_ADMIN_TOKEN", "must-not-be-used-for-brain-tools")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "revelaai-shared-service-key")
+    monkeypatch.setenv("OLD_ZERO_ADMIN_TOKEN_MUST_NOT_BE_USED", "must-not-be-used-for-brain-tools")
     observed = {}
 
     def fake_core(method, path, **kwargs):
@@ -41,9 +41,10 @@ def test_diagnostics_dispatch_uses_scoped_key_not_admin_channel(monkeypatch):
     assert result["executed"] is True
     assert observed["method"] == "GET"
     assert observed["path"] == "/v1/diagnostics"
-    assert observed["api_key"] == "scoped-brain-key"
+    assert observed["api_key"] is None
+    assert observed["gateway_scope"] == "scan:read"
     assert observed["admin"] is False
-    assert "USECT_ZERO_ADMIN_TOKEN" not in observed
+    assert "admin" not in observed
 
 
 def test_diagnostics_tool_catalog_is_included_in_prompt():
@@ -60,7 +61,7 @@ def test_assembly_catalog_intent_selects_read_only_catalog_tool():
 
 
 def test_assembly_catalog_dispatch_uses_scoped_key_only(monkeypatch):
-    monkeypatch.setenv("USECT_ZERO_BRAIN_TOKEN", "scoped-brain-key")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "revelaai-shared-service-key")
     observed = {}
 
     def fake_core(method, path, **kwargs):
@@ -79,7 +80,8 @@ def test_assembly_catalog_dispatch_uses_scoped_key_only(monkeypatch):
     assert observed["method"] == "GET"
     assert observed["path"] == "/v1/assemble/templates"
     assert observed["admin"] is False
-    assert observed["api_key"] == "scoped-brain-key"
+    assert observed["api_key"] is None
+    assert observed["gateway_scope"] == "scan:read"
 
 
 def test_assembly_request_parses_optional_template_version():
@@ -99,7 +101,7 @@ def test_board_profile_catalog_selects_and_dispatches_read_only_tool(monkeypatch
     assert contract["method"] == "GET"
     assert contract["path"] == "/v1/assemble/boards"
 
-    monkeypatch.setenv("USECT_ZERO_BRAIN_TOKEN", "scoped-brain-key")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "revelaai-shared-service-key")
     observed = {}
 
     def fake_core(method, path, **kwargs):
@@ -118,6 +120,7 @@ def test_board_profile_catalog_selects_and_dispatches_read_only_tool(monkeypatch
     assert result["status"] == "success"
     assert observed["method"] == "GET"
     assert observed["path"] == "/v1/assemble/boards"
-    assert observed["api_key"] == "scoped-brain-key"
+    assert observed["api_key"] is None
+    assert observed["gateway_scope"] == "scan:read"
     assert observed["admin"] is False
     assert brain_tools.tool_catalog_prompt().find("usect_zero_list_assembly_board_profiles") >= 0
