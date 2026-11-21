@@ -134,7 +134,7 @@ def test_provider_context_selects_native_gemini_or_prompt_based_fallback():
         assert "genesis_safe_tool" in result["tool_catalog"]
 
 
-def test_tier2_confirmation_is_forwarded_as_a_one_use_token(monkeypatch):
+def test_tier2_confirmation_is_forwarded_as_owner_approved_one_use_request(monkeypatch):
     monkeypatch.setenv("GENESIS_BASE_URL", "https://genesis.example.invalid")
     monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     seen = {}
@@ -313,7 +313,7 @@ def test_active_tool_listing_requires_matching_signed_identity_and_passed_eviden
     assert result == [good]
 
 
-def test_tier0_activation_does_not_require_owner_secret(monkeypatch):
+def test_tier0_activation_does_not_require_owner_identity(monkeypatch):
     monkeypatch.setenv("GENESIS_OWNER_USER_IDS", "owner-user-1")
     observed = {}
 
