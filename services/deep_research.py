@@ -78,6 +78,14 @@ _GEO_DEPENDENT_QUERY = re.compile(
 )
 _GLOBAL_SCOPE_QUERY = re.compile(r"\b(?:global(?:ly)?|worldwide|international(?:ly)?|across countries)\b", re.I)
 _TIME_WINDOW = re.compile(r"\b(?:over\s+the\s+|during\s+the\s+|within\s+the\s+|in\s+the\s+)?(?:last|past|previous)\s+(\d{1,3})\s+(hours?|hrs?|days?|weeks?)\b", re.I)
+_SHORT_TIME_WINDOW = re.compile(
+    r"\b(?:last|past|previous)\s+(?:a|an|one)\s+(hour|day|week|month)\b",
+    re.I,
+)
+_CUSTOM_DATE_RANGE = re.compile(
+    r"(20\d{2}-\d{2}-\d{2})\s*(?:to|through|until|\.\.)\s*(20\d{2}-\d{2}-\d{2})",
+    re.I,
+)
 _COUNTRY_TZ = {
     "KE": "Africa/Nairobi", "TZ": "Africa/Dar_es_Salaam", "UG": "Africa/Kampala",
     "RW": "Africa/Kigali", "ZA": "Africa/Johannesburg", "NG": "Africa/Lagos",
@@ -322,11 +330,7 @@ def parse_time_window(query: str, explicit: str | None = None, timezone_name: st
     tz_name = _valid_timezone(timezone_name) or "UTC"
     # Explicit YYYY-MM-DD to YYYY-MM-DD ranges are interpreted in the
     # requested research timezone; the inclusive final day ends at 23:59:59.
-    date_range = re.search(
-        r"(20\d{2}-\d{2}-\d{2})\s*(?:to|through|until|\.\.)\s*(20\d{2}-\d{2}-\d{2})",
-        value,
-        re.I,
-    )
+    date_range = _CUSTOM_DATE_RANGE.search(value)
     if date_range:
         try:
             start_date = datetime.strptime(date_range.group(1), "%Y-%m-%d").date()
@@ -336,16 +340,24 @@ def parse_time_window(query: str, explicit: str | None = None, timezone_name: st
             local_zone = ZoneInfo(tz_name)
             start_local = datetime.combine(start_date, datetime.min.time(), tzinfo=local_zone)
             end_local = datetime.combine(end_date, datetime.max.time().replace(microsecond=0), tzinfo=local_zone)
+            start_utc = start_local.astimezone(timezone.utc)
+            end_utc = min(end_local.astimezone(timezone.utc), _now())
+            if start_utc > _now() or end_utc < start_utc:
+                return None
             return {
                 "label": f"{start_date.isoformat()}_to_{end_date.isoformat()}",
-                "start": start_local.astimezone(timezone.utc),
-                "end": min(end_local.astimezone(timezone.utc), _now()),
+                "start": start_utc,
+                "end": end_utc,
                 "timezone": tz_name,
             }
         except (ValueError, ZoneInfoNotFoundError):
             return None
     hours = None
-    if explicit:
+    short = _SHORT_TIME_WINDOW.search(value)
+    if short:
+        unit = short.group(1).lower()
+        hours = {"hour": 1, "day": 24, "week": 168, "month": 720}[unit]
+    if explicit and hours is None:
         m = re.search(r"(\d{1,4})\s*(h|hr|hrs|hour|hours|d|day|days|w|week|weeks)", value)
         if m:
             amount = int(m.group(1))
@@ -1053,7 +1065,24 @@ def run_deep_research(
                 "query": question, "location": resolved, "sources": [], "source_count": 0,
                 "errors": [{"code": "location_required", "message": "Choose a city, region or country, or allow location access in the client."}],
                 "research_executed": False}
+    window_input = str(time_window or question)
     window = parse_time_window(question, time_window, resolved["timezone"])
+    if _CUSTOM_DATE_RANGE.search(window_input) and window is None:
+        return {
+            "available": False,
+            "runtime_available": True,
+            "status": "invalid_time_window",
+            "query": question,
+            "location": resolved,
+            "sources": [],
+            "source_count": 0,
+            "research_executed": False,
+            "research_complete": False,
+            "errors": [{
+                "code": "invalid_time_window",
+                "message": "The custom date range is invalid, reversed or begins in the future.",
+            }],
+        }
     depth_value = str(depth or "standard").strip().lower()
     deep_mode = depth_value == "deep"
     try:
