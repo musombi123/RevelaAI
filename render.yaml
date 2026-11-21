@@ -76,6 +76,8 @@ services:
         value: "4"
       - key: REVELAAI_PROVIDER_CIRCUIT_COOLDOWN
         value: "60"
+      - key: REVELAAI_PROVIDER_MIN_INTERVAL
+        value: "0.25"
       - key: REVELAAI_RESEARCH_CONCURRENCY
         value: "6"
       - key: REVELAAI_DEEP_RESEARCH_ENRICH_LIMIT
