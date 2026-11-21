@@ -553,6 +553,11 @@ def _is_safe_public_url(
                 False,
                 "missing_hostname",
             )
+        try:
+            if parsed.port not in (None, 80, 443):
+                return (False, "non_standard_port_not_allowed")
+        except ValueError:
+            return (False, "invalid_port")
 
         hostname = (
             parsed.hostname
@@ -1892,7 +1897,7 @@ class LiveWebResearcher:
                 query,
                 limit=limit,
                 realtime=realtime_mode,
-                force_refresh=force_refresh,
+                force_refresh=force_refresh or realtime_mode,
                 location=location,
                 country=country,
                 timezone_name=timezone_name,
