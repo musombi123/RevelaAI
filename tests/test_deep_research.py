@@ -1333,3 +1333,20 @@ def test_regional_rss_country_name_is_normalized_for_filtering(monkeypatch):
     results = research._regional_rss("university staff strike", "KE", "global", 5)
     assert len(results) == 1
     assert results[0]["country"] == "KE"
+
+
+def test_per_provider_rate_limiter_spaces_calls(monkeypatch):
+    provider = "test-rate-provider"
+    research._PROVIDER_NEXT_SLOT.pop(provider, None)
+    monkeypatch.setenv("REVELAAI_PROVIDER_MIN_INTERVAL", "0.25")
+    clock = {"now": 10.0}
+    sleeps = []
+    monkeypatch.setattr(research.time, "monotonic", lambda: clock["now"])
+    def fake_sleep(delay):
+        sleeps.append(delay)
+        clock["now"] += delay
+    monkeypatch.setattr(research.time, "sleep", fake_sleep)
+    research._wait_for_provider_slot(provider)
+    research._wait_for_provider_slot(provider)
+    assert sleeps == [0.25]
+    research._PROVIDER_NEXT_SLOT.pop(provider, None)
