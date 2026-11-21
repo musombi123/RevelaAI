@@ -974,7 +974,11 @@ def run_deep_research(
     enrich_budget = min(MAX_ENRICH + (4 if deep_mode else 0), 12)
     is_current = bool(realtime if realtime is not None else scraper.is_realtime_query(question) or window)
     is_news = bool(re.search(r"\b(news|strike|industrial action|breaking|protest|election|outage|accident|announcement|statement|happening)\b", question, re.I))
-    if window:
+    if window and "_to_" in str(window.get("label") or ""):
+        # Custom historical ranges use exact date operators instead of a
+        # rolling provider freshness bucket such as the most recent month.
+        freshness = ""
+    elif window:
         freshness = "pd" if (window["end"] - window["start"]).total_seconds() <= 86400 else "pw" if (window["end"] - window["start"]).total_seconds() <= 7 * 86400 else "pm"
     else:
         freshness = _freshness_filter(question) if is_current else ""
@@ -982,6 +986,11 @@ def run_deep_research(
             freshness = "pw"
     lang = _country_language(str(resolved.get("country") or "GLOBAL"))
     plan = build_research_plan(question, resolved, window, query_budget=query_budget)
+    if window and "_to_" in str(window.get("label") or ""):
+        start_text, end_text = str(window["label"]).split("_to_", 1)
+        end_before = (datetime.strptime(end_text, "%Y-%m-%d") + timedelta(days=1)).date()
+        date_filter = f"after:{start_text} before:{end_before.isoformat()}"
+        plan["queries"] = [f"{item} {date_filter}" for item in plan["queries"]]
     cache_key = _cache_key(question, resolved, window)
     ttl = 0 if force_refresh else max(0, int(os.getenv("REVELAAI_WEB_REALTIME_TTL", "60"))) if is_current else max(0, int(os.getenv("REVELAAI_WEB_CACHE_TTL", "900")))
     cached = _cache_get(cache_key, ttl)
@@ -1001,7 +1010,7 @@ def run_deep_research(
     if is_news or is_current:
         raw, errors, attempted = _run_search_batch(
             first_batch, location=resolved, news=True, freshness=freshness,
-            lang=lang, limit=batch_limit,
+            lang=lang, limit=batch_limit, time_window=window,
         )
         all_raw.extend(raw); all_errors.extend(errors); all_attempted.extend(attempted)
         progress.append({
@@ -1014,7 +1023,7 @@ def run_deep_research(
         web_queries = first_batch[:min(4 if deep_mode else 3, len(first_batch))]
         web_raw, web_errors, web_attempted = _run_search_batch(
             web_queries, location=resolved, news=False, freshness=freshness,
-            lang=lang, limit=batch_limit,
+            lang=lang, limit=batch_limit, time_window=window,
         )
         all_raw.extend(web_raw); all_errors.extend(web_errors); all_attempted.extend(web_attempted)
         progress.append({
@@ -1024,7 +1033,7 @@ def run_deep_research(
     else:
         raw, errors, attempted = _run_search_batch(
             first_batch, location=resolved, news=False, freshness=freshness,
-            lang=lang, limit=batch_limit,
+            lang=lang, limit=batch_limit, time_window=window,
         )
         all_raw.extend(raw); all_errors.extend(errors); all_attempted.extend(attempted)
         progress.append({
@@ -1047,12 +1056,12 @@ def run_deep_research(
         remaining = plan["queries"][len(first_batch):]
         raw2, errors2, attempted2 = _run_search_batch(
             remaining, location=resolved, news=True,
-            freshness=freshness, lang=lang, limit=batch_limit,
+            freshness=freshness, lang=lang, limit=batch_limit, time_window=window,
         )
         all_raw.extend(raw2); all_errors.extend(errors2); all_attempted.extend(attempted2)
         raw3, errors3, attempted3 = _run_search_batch(
             remaining[:min(3, len(remaining))], location=resolved, news=False,
-            freshness=freshness, lang=lang, limit=batch_limit,
+            freshness=freshness, lang=lang, limit=batch_limit, time_window=window,
         )
         all_raw.extend(raw3); all_errors.extend(errors3); all_attempted.extend(attempted3)
         progress.append({"stage": "expanding_research", "status": "completed",
