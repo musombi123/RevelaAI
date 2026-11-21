@@ -891,6 +891,12 @@ def _extract_direct_response_content(
                             :DIRECT_URL_MAX_CHARS
                         ],
                         "url": url,
+                        "canonical_url": str(data.get("url") or payload.get("url") or url),
+                        "published": data.get("datePublished") or data.get("published") or payload.get("datePublished"),
+                        "published_at": data.get("datePublished") or data.get("published") or payload.get("datePublished"),
+                        "updated_at": data.get("dateModified") or data.get("updated") or payload.get("dateModified"),
+                        "author": data.get("author"),
+                        "publisher": data.get("publisher") or data.get("source"),
                         "retrieved": True,
                         "provider": "direct_url",
                         "content_type": (
@@ -940,6 +946,13 @@ def _extract_direct_response_content(
                 :DIRECT_URL_MAX_CHARS
             ],
             "url": url,
+            "canonical_url": page.get("canonical_url") or url,
+            "published": page.get("published"),
+            "published_at": page.get("published_at"),
+            "updated_at": page.get("updated_at"),
+            "author": page.get("author"),
+            "publisher": page.get("publisher"),
+            "headings": page.get("headings") or [],
             "retrieved": bool(
                 page.get(
                     "content",
