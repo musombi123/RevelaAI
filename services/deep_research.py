@@ -24,7 +24,7 @@ import requests
 
 LOG = logging.getLogger("revelaai.deep_research")
 REQUEST_TIMEOUT = (4, max(6, int(os.getenv("REVELAAI_RESEARCH_PROVIDER_TIMEOUT", "12"))))
-MAX_QUERIES = max(3, min(int(os.getenv("REVELAAI_RESEARCH_MAX_QUERIES", "8")), 10))
+MAX_QUERIES = max(3, min(int(os.getenv("REVELAAI_RESEARCH_MAX_QUERIES", "9")), 10))
 MAX_DEEP_QUERIES = max(MAX_QUERIES, min(int(os.getenv("REVELAAI_RESEARCH_MAX_DEEP_QUERIES", "10")), 12))
 MAX_WORKERS = max(2, min(int(os.getenv("REVELAAI_RESEARCH_CONCURRENCY", "6")), 12))
 MAX_ENRICH = max(1, min(int(os.getenv("REVELAAI_DEEP_RESEARCH_ENRICH_LIMIT", "8")), 12))
