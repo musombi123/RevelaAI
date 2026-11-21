@@ -1273,3 +1273,63 @@ def test_swahili_time_phrases_produce_exact_freshness_windows():
     assert int((hour_window["end"] - hour_window["start"]).total_seconds()) == 86400
     assert day_window is not None
     assert day_window["label"] == "last_168_hours"
+
+
+def test_unknown_publisher_geography_is_not_filled_from_search_target(monkeypatch):
+    from services import scraper
+
+    monkeypatch.setattr(research, "_cache_get", lambda *args: None)
+    monkeypatch.setattr(research, "_cache_set", lambda *args: None)
+    published = research._now().isoformat()
+    source = {
+        "title": "University staff strike update",
+        "url": "https://international.example.org/strike",
+        "snippet": "University staff strike and union response",
+        "published_at": published,
+        "country": "GLOBAL",
+        "provider": "brave_news",
+    }
+    monkeypatch.setattr(research, "_run_search_batch", lambda queries, **kwargs: (
+        [source],
+        [],
+        [{"query": q, "provider": "brave"} for q in queries],
+    ))
+    monkeypatch.setattr(scraper, "_enrich", lambda item: {
+        **item, "retrieved": True, "content": "University staff strike and union response.",
+    })
+    result = research.run_deep_research(
+        "Research university staff strike in Kenya",
+        force_refresh=True,
+    )
+    assert result["sources"]
+    assert result["sources"][0]["country"] is None
+    assert result["sources"][0]["region"] is None
+    assert result["sources"][0]["city"] is None
+    assert result["location"]["country"] == "KE"
+
+
+def test_regional_rss_country_name_is_normalized_for_filtering(monkeypatch):
+    from research_global import engine as global_engine
+
+    monkeypatch.setattr(global_engine, "_pack", lambda region: {
+        "rss_sources": [{
+            "country": "Kenya",
+            "url": "https://rss.example.org/kenya.xml",
+            "name": "Kenya News",
+            "language": "en",
+        }]
+    })
+    response = Mock()
+    response.content = b"<rss/>"
+    feed = Mock()
+    feed.entries = [{
+        "title": "University staff strike in Kenya",
+        "link": "https://news.example.org/strike",
+        "summary": "Staff union strike latest.",
+        "published": "2026-11-21T08:00:00Z",
+    }]
+    monkeypatch.setattr(research, "_request", lambda *args, **kwargs: response)
+    monkeypatch.setattr(research.feedparser, "parse", lambda _content: feed)
+    results = research._regional_rss("university staff strike", "KE", "global", 5)
+    assert len(results) == 1
+    assert results[0]["country"] == "KE"
