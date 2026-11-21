@@ -1257,3 +1257,19 @@ def test_swahili_university_strike_query_expands_to_english_and_swahili_variants
     assert "strike" in plan["topic"].casefold()
     assert any("lecturers" in query and "union" in query for query in plan["queries"])
     assert any("mgomo" in query for query in plan["queries"])
+
+
+def test_swahili_time_phrases_produce_exact_freshness_windows():
+    hour_window = research.parse_time_window(
+        "Tafiti mgomo wa vyuo vikuu katika saa 24 zilizopita",
+        timezone_name="Africa/Nairobi",
+    )
+    day_window = research.parse_time_window(
+        "Tafiti taarifa za mgomo siku 7 zilizopita",
+        timezone_name="Africa/Nairobi",
+    )
+    assert hour_window is not None
+    assert hour_window["label"] == "last_24_hours"
+    assert int((hour_window["end"] - hour_window["start"]).total_seconds()) == 86400
+    assert day_window is not None
+    assert day_window["label"] == "last_168_hours"
