@@ -1196,3 +1196,48 @@ def test_future_or_reversed_custom_range_returns_invalid_window_without_search(m
     assert result["status"] == "invalid_time_window"
     assert result["research_executed"] is False
     assert result["research_complete"] is False
+
+
+def test_visible_time_element_is_used_for_publication_metadata():
+    from services.scraper import extract_page
+
+    html = """
+    <html><head><title>Campus strike</title></head><body>
+      <article>
+        <h1>University staff strike</h1>
+        <time datetime="2026-11-21T08:30:00Z">21 November 2026</time>
+        <p>University staff have started industrial action after negotiations failed.</p>
+      </article>
+    </body></html>
+    """
+    page = extract_page("https://news.example.org/strike", html)
+    assert page["published_at"] == "2026-11-21T08:30:00Z"
+
+
+def test_public_fetch_helpers_respect_robots_policy(monkeypatch):
+    from services import scraper
+
+    monkeypatch.setattr(scraper, "_robots_allowed", lambda _url: False)
+    monkeypatch.setattr(
+        scraper,
+        "_safe_public_fetch",
+        lambda *args, **kwargs: pytest.fail("Disallowed page must not be fetched"),
+    )
+    assert scraper.fetch("https://example.org/private") == ""
+    monkeypatch.setattr(scraper, "_is_safe_public_url", lambda _url: (True, None))
+    result = scraper.fetch_url_source("https://example.org/private")
+    assert result["retrieved"] is False
+    assert result["error"]["code"] == "robots_disallowed"
+
+
+def test_direct_url_retrieval_does_not_claim_publication_freshness(monkeypatch):
+    from services import scraper
+
+    monkeypatch.setattr(scraper, "fetch_url_source", lambda url: {
+        "url": url,
+        "retrieved": True,
+        "retrieved_at": "2026-11-21T10:00:00Z",
+        "published_at": None,
+    })
+    result = scraper.fetch_direct_urls(["https://example.org/page"])
+    assert result["sources"][0]["freshness"] == "not_date_verified"
