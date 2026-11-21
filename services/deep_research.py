@@ -73,7 +73,8 @@ _RELATIVE_LOCATION = re.compile(r"\b(?:around me|near me|nearby|in my area|where
 _GEO_DEPENDENT_QUERY = re.compile(
     r"\b(?:strike|industrial action|walkout|work stoppage|protest|demonstration|"
     r"road closure|traffic|power outage|water outage|internet outage|school closure|"
-    r"university staff|public transport disruption|local election|weather alert)\b",
+    r"university staff|public transport disruption|local election|weather alert|"
+    r"mgomo|maandamano|umeme kukatika|maji kukatika)\b",
     re.I,
 )
 _GLOBAL_SCOPE_QUERY = re.compile(r"\b(?:global(?:ly)?|worldwide|international(?:ly)?|across countries)\b", re.I)
@@ -467,7 +468,11 @@ def build_research_plan(
             queries.append(value[:250])
     add(f'"{topic}" {geo}'.strip())
     is_strike = bool(re.search(r"\b(strike|industrial action|walkout|work stoppage|labour action|labor action|mgomo)\b", topic, re.I))
-    is_university = bool(re.search(r"\b(university|universities|college|lecturer|academic staff|non-teaching)\b", topic, re.I))
+    is_university = bool(re.search(
+        r"\b(university|universities|college|lecturer|academic staff|non-teaching|wahadhiri)\b|vyuo\s+vikuu|chuo\s+kikuu",
+        topic,
+        re.I,
+    ))
     if is_strike and is_university:
         add(f"university staff strike {geo} latest news".strip())
         add(f"university lecturers academic staff union industrial action {country_label}".strip())
@@ -1094,8 +1099,16 @@ def run_deep_research(
     # A supplied time window is current research context even when the
     # original natural-language question does not itself contain a freshness
     # phrase (the window may have come from a structured API field).
-    is_current = bool(window or (realtime if realtime is not None else scraper.is_realtime_query(question)))
-    is_news = bool(re.search(r"\b(news|strike|industrial action|breaking|protest|election|outage|accident|announcement|statement|happening)\b", question, re.I))
+    is_current = bool(
+        window
+        or (realtime if realtime is not None else scraper.is_realtime_query(question))
+        or re.search(r"\b(mgomo|maandamano|sasa hivi|leo)\b", question, re.I)
+    )
+    is_news = bool(re.search(
+        r"\b(news|strike|industrial action|breaking|protest|election|outage|accident|announcement|statement|happening|mgomo|maandamano)\b",
+        question,
+        re.I,
+    ))
     if window and "_to_" in str(window.get("label") or ""):
         # Custom historical ranges use exact date operators instead of a
         # rolling provider freshness bucket such as the most recent month.
