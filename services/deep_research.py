@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import time
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -30,6 +31,35 @@ MAX_WORKERS = max(2, min(int(os.getenv("REVELAAI_RESEARCH_CONCURRENCY", "6")), 1
 MAX_ENRICH = max(1, min(int(os.getenv("REVELAAI_DEEP_RESEARCH_ENRICH_LIMIT", "8")), 12))
 MAX_SOURCES = max(5, min(int(os.getenv("REVELAAI_DEEP_RESEARCH_MAX_SOURCES", "18")), 30))
 USER_AGENT = os.getenv("REVELAAI_WEB_USER_AGENT", "RevelaAI/3.0 (+public research; contact: support@revelacode.co.ke)")
+
+_PROVIDER_STATE: dict[str, dict[str, Any]] = {}
+_PROVIDER_STATE_LOCK = threading.Lock()
+
+
+def _provider_circuit_open(provider: str) -> bool:
+    now = time.monotonic()
+    with _PROVIDER_STATE_LOCK:
+        state = _PROVIDER_STATE.get(provider, {})
+        opened_until = float(state.get("opened_until", 0.0) or 0.0)
+        if opened_until and opened_until <= now:
+            _PROVIDER_STATE[provider] = {"failures": 0, "opened_until": 0.0}
+            return False
+        return opened_until > now
+
+
+def _record_provider_result(provider: str, *, success: bool) -> None:
+    threshold = max(2, min(int(os.getenv("REVELAAI_PROVIDER_CIRCUIT_FAILURES", "4")), 12))
+    cooldown = max(15, min(int(os.getenv("REVELAAI_PROVIDER_CIRCUIT_COOLDOWN", "60")), 600))
+    with _PROVIDER_STATE_LOCK:
+        state = _PROVIDER_STATE.setdefault(provider, {"failures": 0, "opened_until": 0.0})
+        if success:
+            state["failures"] = 0
+            state["opened_until"] = 0.0
+            return
+        state["failures"] = int(state.get("failures", 0)) + 1
+        if state["failures"] >= threshold:
+            state["opened_until"] = time.monotonic() + cooldown
+
 
 _STOP = {
     "research", "investigate", "search", "find", "look", "look up", "deep", "internet",
@@ -744,6 +774,8 @@ def _provider_functions(
             continue
         if name == "searxng" and not os.getenv("SEARXNG_BASE_URL"):
             continue
+        if _provider_circuit_open(name):
+            continue
         available.append((name, fn))
     return available
 
@@ -924,16 +956,21 @@ def _run_search_batch(
             attempted.append({"query": query, "provider": name})
             try:
                 found = future.result()
+                _record_provider_result(name, success=True)
                 if isinstance(found, list):
                     raw.extend(found)
             except requests.HTTPError as exc:
+                _record_provider_result(name, success=False)
                 status = getattr(getattr(exc, "response", None), "status_code", None)
                 errors.append({"provider": name, "query": query, "code": "rate_limited" if status == 429 else "provider_http_error"})
             except requests.Timeout:
+                _record_provider_result(name, success=False)
                 errors.append({"provider": name, "query": query, "code": "provider_timeout"})
             except requests.RequestException:
+                _record_provider_result(name, success=False)
                 errors.append({"provider": name, "query": query, "code": "provider_request_failed"})
             except Exception as exc:
+                _record_provider_result(name, success=False)
                 LOG.info("Research provider failed | provider=%s | error_type=%s", name, type(exc).__name__)
                 errors.append({"provider": name, "query": query, "code": "provider_error"})
     return raw, errors, attempted
