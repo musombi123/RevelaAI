@@ -12,6 +12,28 @@ import (
 	"time"
 )
 
+func genesisOwnerApprovedByGateway(r *http.Request) bool {
+	if r == nil || !strings.EqualFold(strings.TrimSpace(r.Header.Get("X-RevelaAI-Owner-Approved")), "true") {
+		return false
+	}
+	actor := strings.TrimSpace(r.Header.Get("X-RevelaAI-Actor-ID"))
+	if actor == "" || len(actor) > 128 || strings.ContainsAny(actor, "\r\n\x00") {
+		return false
+	}
+	allowed := strings.Split(os.Getenv("GENESIS_OWNER_USER_IDS"), ",")
+	for _, candidate := range allowed {
+		if strings.TrimSpace(candidate) == actor {
+			return true
+		}
+	}
+	return false
+}
+
+func genesisActionConfirmedByGateway(r *http.Request) bool {
+	return genesisOwnerApprovedByGateway(r) &&
+		strings.EqualFold(strings.TrimSpace(r.Header.Get("X-RevelaAI-Action-Confirmed")), "true")
+}
+
 func (s *Server) serveRegistry(w http.ResponseWriter, r *http.Request, path string) {
 	if s == nil || s.Engine == nil {
 		writeAPIError(w, http.StatusServiceUnavailable, "genesis_unavailable", "Genesis engine is not initialized.")
@@ -171,8 +193,8 @@ func (s *Server) serveRegistry(w http.ResponseWriter, r *http.Request, path stri
 			writeAPIError(w, http.StatusForbidden, "rollback_rejected", "Rollback target is not a verified signed version.")
 			return
 		}
-		if record.Manifest.RiskTier > 0 && !genesisCredentialMatches("GENESIS_OWNER_APPROVAL_TOKEN", r.Header.Get("X-Genesis-Owner-Approval")) {
-			writeAPIError(w, http.StatusForbidden, "owner_approval_required", "Tier 1-2 rollback requires a separate owner approval credential and hash-bound approval.")
+		if record.Manifest.RiskTier > 0 && !genesisOwnerApprovedByGateway(r) {
+			writeAPIError(w, http.StatusForbidden, "owner_approval_required", "Tier 1-2 rollback requires an authenticated RevelaAI owner approval and hash-bound approval.")
 			return
 		}
 		pointer, err := RollbackSignedTool(s.Engine.CoreRoot, name, body.Version, body.ArtifactHash, body.OwnerApprovalHash)
@@ -208,8 +230,8 @@ func (s *Server) serveRegistry(w http.ResponseWriter, r *http.Request, path stri
 			writeAPIError(w, http.StatusForbidden, "activation_rejected", "Activation requires a verified signed artifact.")
 			return
 		}
-		if record.Manifest.RiskTier > 0 && !genesisCredentialMatches("GENESIS_OWNER_APPROVAL_TOKEN", r.Header.Get("X-Genesis-Owner-Approval")) {
-			writeAPIError(w, http.StatusForbidden, "owner_approval_required", "Tier 1-2 activation requires a separate owner approval credential and hash-bound approval.")
+		if record.Manifest.RiskTier > 0 && !genesisOwnerApprovedByGateway(r) {
+			writeAPIError(w, http.StatusForbidden, "owner_approval_required", "Tier 1-2 activation requires an authenticated RevelaAI owner approval and hash-bound approval.")
 			return
 		}
 		pointer, err := ActivateSignedToolVersion(s.Engine.CoreRoot, name, parts[1], parts[2], body.OwnerApprovalHash)
@@ -225,8 +247,8 @@ func (s *Server) serveRegistry(w http.ResponseWriter, r *http.Request, path stri
 		if !s.allowMutation(w, r) {
 			return
 		}
-		if !genesisCredentialMatches("GENESIS_ACTION_APPROVAL_TOKEN", r.Header.Get("X-Genesis-Action-Approval")) {
-			writeAPIError(w, http.StatusForbidden, "action_approval_required", "Tier 2 confirmation requires the separate human action-approval credential.")
+		if !genesisActionConfirmedByGateway(r) {
+			writeAPIError(w, http.StatusForbidden, "action_approval_required", "Tier 2 confirmation requires an authenticated owner action confirmation in RevelaAI.")
 			return
 		}
 		var body struct {
@@ -458,8 +480,3 @@ func (s *Server) serveToolTelemetry(w http.ResponseWriter, r *http.Request) {
 }
 
 
-func genesisCredentialMatches(environmentName, presented string) bool {
-	configured := strings.TrimSpace(os.Getenv(environmentName))
-	presented = strings.TrimSpace(presented)
-	return configured != "" && presented != "" && constantTimeStringEqual(configured, presented)
-}
