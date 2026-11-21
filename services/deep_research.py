@@ -468,12 +468,17 @@ def _brave(query: str, country: str, news: bool, limit: int, freshness: str) -> 
         if not isinstance(item, dict):
             continue
         meta = item.get("meta_url") if isinstance(item.get("meta_url"), dict) else {}
-        out_item = _source(item.get("title"), item.get("url"), item.get("description"),
-                           "brave_news" if news else "brave_web", meta.get("hostname"),
-                           item.get("page_age") or item.get("age") or item.get("published"),
-                           None, item.get("author"),
-                           "GLOBAL", _country_language(country))
+        out_item = _source(
+            item.get("title"), item.get("url"), item.get("description"),
+            "brave_news" if news else "brave_web", meta.get("hostname"),
+            published=None, updated=None, author=item.get("author"),
+            country="GLOBAL", language=_country_language(country),
+        )
         if out_item:
+            # Brave's page_age may reflect publication OR modification and is
+            # not a definitive publication field; retain it separately until
+            # metadata is extracted from the original page.
+            out_item["provider_page_age"] = item.get("page_age") or item.get("age") or item.get("published")
             out.append(out_item)
     return out
 
@@ -575,10 +580,11 @@ def _google_news_rss(query: str, country: str, lang: str, limit: int) -> list[di
     feed = feedparser.parse(response.content)
     out = []
     for item in feed.entries[:limit]:
-        published = item.get("published") or item.get("updated")
+        published = item.get("published")
+        updated = item.get("updated")
         out_item = _source(item.get("title"), item.get("link"), item.get("summary") or item.get("description"),
                            "google_news_rss", item.get("source", {}).get("title") if isinstance(item.get("source"), dict) else "Google News",
-                           published, item.get("updated"), None, "GLOBAL", language)
+                           published, updated, None, "GLOBAL", language)
         if out_item:
             out.append(out_item)
     return out
@@ -609,7 +615,7 @@ def _regional_rss(query: str, country: str, region: str, limit: int) -> list[dic
                 if terms and not any(term in (title + " " + summary).casefold() for term in terms):
                     continue
                 item = _source(title, entry.get("link") or feed_url, summary, "regional_rss",
-                               feed.get("name"), entry.get("published") or entry.get("updated"),
+                               feed.get("name"), entry.get("published"),
                                entry.get("updated"), None, feed_country, feed.get("language") or "en")
                 if item:
                     out.append(item)
@@ -667,7 +673,7 @@ def _searxng(query: str, lang: str, limit: int) -> list[dict]:
         if isinstance(item, dict):
             source = _source(item.get("title"), item.get("url"), item.get("content"),
                              "searxng", item.get("engine"), item.get("publishedDate"),
-                             item.get("publishedDate"), None, "GLOBAL", lang)
+                             None, None, "GLOBAL", lang)
             if source:
                 out.append(source)
     return out
