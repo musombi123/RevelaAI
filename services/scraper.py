@@ -1417,8 +1417,7 @@ def _search_serpapi(
         ),
         "q": query,
         "api_key": key,
-        "hl": "en",
-        "gl": "ke",
+        "hl": str(os.getenv("REVELAAI_SEARCH_LANGUAGE") or "en")[:8],
         "num": limit,
         "no_cache": (
             "true"
@@ -1426,6 +1425,10 @@ def _search_serpapi(
             else "false"
         ),
     }
+
+    default_country = str(os.getenv("REVELAAI_DEFAULT_COUNTRY") or "").strip().upper()
+    if re.fullmatch(r"[A-Z]{2}", default_country):
+        params["gl"] = default_country.lower()
 
     if news:
         params["so"] = "1"
