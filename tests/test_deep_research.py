@@ -1074,3 +1074,66 @@ def test_structured_date_window_activates_news_and_web_research(monkeypatch):
     assert result["realtime"] is True
     assert any(call["news"] is True for call in calls)
     assert any(call["news"] is False for call in calls)
+
+
+def test_string_location_survives_api_label_normalization():
+    location = research.resolve_research_location(
+        "Research university staff strike",
+        location={"label": "Mombasa, Kenya"},
+    )
+    assert location["city"] == "Mombasa"
+    assert location["country"] == "KE"
+    assert location["source"] == "request_selection"
+    assert location["requires_location"] is False
+
+
+def test_single_city_location_string_resolves_known_country():
+    location = research.resolve_research_location(
+        "Research local university staff strike",
+        location="Mombasa",
+    )
+    assert location["city"] == "Mombasa"
+    assert location["country"] == "KE"
+    assert location["requires_location"] is False
+
+
+def test_lowercase_city_after_time_phrase_is_explicit_location():
+    location = research.resolve_research_location(
+        "Research the university staff strike over the past 24 hours in mombasa",
+        location={
+            "city": "London",
+            "country": "United Kingdom",
+            "timezone": "Europe/London",
+        },
+    )
+    assert location["city"] == "Mombasa"
+    assert location["country"] == "KE"
+    assert location["timezone"] == "Africa/Nairobi"
+    assert location["source"] == "explicit_query"
+
+
+def test_research_complete_requires_sufficient_evidence_not_only_provider_calls(monkeypatch):
+    monkeypatch.setattr(research, "_cache_get", lambda *args: None)
+    monkeypatch.setattr(research, "_cache_set", lambda *args: None)
+    monkeypatch.setattr(research, "_run_search_batch", lambda queries, **kwargs: (
+        [{
+            "title": "One university strike update",
+            "url": "https://single.example.org/strike",
+            "snippet": "University staff strike update",
+            "published_at": research._now().isoformat(),
+            "provider": "brave_news",
+        }],
+        [],
+        [{"query": q, "provider": "brave"} for q in queries],
+    ))
+    from services import scraper
+    monkeypatch.setattr(scraper, "_enrich", lambda item: {
+        **item, "retrieved": True, "content": "University staff strike update from one publisher."
+    })
+    result = research.run_deep_research(
+        "Research university staff strike in Kenya",
+        force_refresh=True,
+    )
+    assert result["research_executed"] is True
+    assert result["research_complete"] is False
+    assert result["status"] == "partial_evidence"
