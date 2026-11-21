@@ -960,6 +960,10 @@ class Orchestrator:
         message: str,
         domain: str = "general",
         limit: int = 5,
+        *,
+        research_location: dict | str | None = None,
+        research_timezone: str = "",
+        time_window: str | None = None,
     ) -> dict:
         """
         Retrieve external evidence.
@@ -1096,6 +1100,9 @@ class Orchestrator:
                 limit=safe_limit,
                 realtime=realtime,
                 force_refresh=realtime,
+                location=research_location,
+                timezone_name=research_timezone,
+                time_window=time_window,
             )
 
             if not isinstance(result, dict):
@@ -1791,6 +1798,22 @@ class Orchestrator:
                     "Do not treat stale cached information as "
                     "current unless its freshness is known."
                 ),
+                (
+                    "For strict time windows, use only sources whose original "
+                    "publication date or meaningful update date falls inside the window."
+                ),
+                (
+                    "A retrieval timestamp never proves publication freshness. "
+                    "Distinguish published, updated and retrieved timestamps."
+                ),
+                (
+                    "Do not call a research operation successful when providers "
+                    "failed, no source was inspected, or the evidence set is empty."
+                ),
+                (
+                    "Treat publisher and provider labels as provenance, not as "
+                    "a guarantee that a source is authoritative or correct."
+                ),
             ],
         }
 
@@ -1894,6 +1917,8 @@ class Orchestrator:
         image_description: str | None = None,
         country: str = "KE",
         language: str = "",
+        research_location: dict | str | None = None,
+        research_timezone: str = "",
     ) -> dict:
         """
         Execute the complete orchestration pipeline.
@@ -2136,6 +2161,10 @@ class Orchestrator:
             "retrieved_at": None,
             "provider": None,
             "error": None,
+            "research_executed": False,
+            "progress": [],
+            "location": None,
+            "queries_executed": [],
         }
 
         if online_required:
@@ -2143,7 +2172,9 @@ class Orchestrator:
                 self.gather_online_data(
                     message=normalized_message,
                     domain=primary_domain,
-                    limit=5,
+                    limit=8,
+                    research_location=research_location,
+                    research_timezone=research_timezone,
                 )
             )
 
