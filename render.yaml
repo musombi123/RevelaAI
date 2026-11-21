@@ -69,7 +69,9 @@ services:
       - key: REVELAAI_RESEARCH_PROVIDER_TIMEOUT
         value: "12"
       - key: REVELAAI_RESEARCH_MAX_QUERIES
-        value: "7"
+        value: "8"
+      - key: REVELAAI_RESEARCH_MAX_DEEP_QUERIES
+        value: "10"
       - key: REVELAAI_RESEARCH_CONCURRENCY
         value: "6"
       - key: REVELAAI_DEEP_RESEARCH_ENRICH_LIMIT
