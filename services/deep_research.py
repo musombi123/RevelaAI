@@ -393,24 +393,39 @@ def _brave(query: str, country: str, news: bool, limit: int, freshness: str) -> 
     return out
 
 def _bing(query: str, country: str, news: bool, limit: int, freshness: str) -> list[dict]:
-    key = str(os.getenv("BING_SEARCH_API_KEY") or os.getenv("AZURE_BING_SEARCH_KEY") or "").strip()
-    if not key:
+    """Call an explicitly configured Bing-compatible gateway.
+
+    Microsoft's classic Bing Search REST endpoints were retired in 2025.
+    This adapter therefore has no vendor URL default and never calls the
+    decommissioned api.bing.microsoft.com/v7.0 endpoints directly.
+    A deployment may point it at its own reviewed proxy/bridge which returns
+    the documented Bing-shaped JSON response. Native Azure AI Agent Grounding
+    requires its own agent integration and is not impersonated here.
+    """
+    key = str(os.getenv("BING_SEARCH_GATEWAY_KEY") or "").strip()
+    endpoint = str(os.getenv("BING_SEARCH_API_ENDPOINT") or "").strip()
+    if not key or not endpoint.startswith(("https://", "http://")):
         return []
-    endpoint = "https://api.bing.microsoft.com/v7.0/news/search" if news else "https://api.bing.microsoft.com/v7.0/search"
-    params = {"q": query, "count": min(limit, 50),
-              "mkt": (f"{_country_language(country)}-{country}" if country != "GLOBAL" else "en-US")}
-    if news:
-        params["sortBy"] = "Date"
+    params = {
+        "q": query,
+        "count": min(limit, 50),
+        "mkt": (f"{_country_language(country)}-{country}" if country != "GLOBAL" else "en-US"),
+        "type": "news" if news else "web",
+    }
     if freshness:
         params["freshness"] = "Day" if freshness == "pd" else "Week" if freshness == "pw" else "Month"
-    data = _request(endpoint, params=params, headers={"Ocp-Apim-Subscription-Key": key, "User-Agent": USER_AGENT}).json()
+    data = _request(
+        endpoint,
+        params=params,
+        headers={"Ocp-Apim-Subscription-Key": key, "User-Agent": USER_AGENT},
+    ).json()
     rows = data.get("value", []) if news else data.get("webPages", {}).get("value", [])
     out = []
     for item in rows if isinstance(rows, list) else []:
         if not isinstance(item, dict):
             continue
         out_item = _source(item.get("name"), item.get("url"), item.get("description"),
-                           "bing_news" if news else "bing_web",
+                           "bing_gateway_news" if news else "bing_gateway_web",
                            (item.get("provider") or [{}])[0].get("name") if isinstance(item.get("provider"), list) and item.get("provider") else "",
                            item.get("datePublished"), None, None, "GLOBAL", "en")
         if out_item:
@@ -542,7 +557,9 @@ def _provider_functions(query: str, country: str, region: str, news: bool, fresh
             continue
         if name == "brave" and not (os.getenv("BRAVE_SEARCH_API_KEY") or os.getenv("BRAVE_API_KEY")):
             continue
-        if name == "bing" and not (os.getenv("BING_SEARCH_API_KEY") or os.getenv("AZURE_BING_SEARCH_KEY")):
+        if name == "bing" and not (
+            os.getenv("BING_SEARCH_API_ENDPOINT") and os.getenv("BING_SEARCH_GATEWAY_KEY")
+        ):
             continue
         if name == "google_cse" and not ((os.getenv("GOOGLE_CSE_API_KEY") or os.getenv("GOOGLE_CUSTOM_SEARCH_API_KEY")) and (os.getenv("GOOGLE_CSE_CX") or os.getenv("GOOGLE_CUSTOM_SEARCH_CX"))):
             continue
@@ -594,7 +611,7 @@ def _source_category(source: dict) -> tuple[str, str]:
         return "official_institution", "official_institutional_source"
     if host in {"arxiv.org", "pubmed.ncbi.nlm.nih.gov", "europepmc.org", "openalex.org", "crossref.org", "semanticscholar.org"}:
         return "academic_research", "academic_source"
-    if source.get("provider") in {"google_news_rss", "gdelt", "brave_news", "bing_news", "serpapi"}:
+    if source.get("provider") in {"google_news_rss", "gdelt", "brave_news", "bing_news", "bing_gateway_news", "serpapi"}:
         return "news", "independent_reporting"
     return "web", "unclassified"
 
