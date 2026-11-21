@@ -1171,3 +1171,28 @@ def test_brave_custom_range_uses_documented_exact_freshness_filter(monkeypatch):
     assert captured["freshness"] == "2026-11-10to2026-11-15"
     assert "after:2026-11-10" in captured["query"]
     assert "before:2026-11-16" in captured["query"]
+
+
+def test_natural_shorthand_time_windows():
+    expected = {"last hour": 3600, "last day": 86400, "last week": 604800, "last month": 2592000}
+    for phrase, seconds in expected.items():
+        window = research.parse_time_window(f"Research updates over the {phrase}")
+        assert window is not None
+        assert abs((window["end"] - window["start"]).total_seconds() - seconds) < 2
+
+
+def test_future_or_reversed_custom_range_returns_invalid_window_without_search(monkeypatch):
+    monkeypatch.delenv("REVELAAI_DEFAULT_COUNTRY", raising=False)
+    monkeypatch.setattr(
+        research,
+        "_run_search_batch",
+        lambda *args, **kwargs: pytest.fail("Invalid date window must not execute a search"),
+    )
+    result = research.run_deep_research(
+        "Research economic updates",
+        location={"country": "Kenya", "country_code": "KE"},
+        time_window="2030-01-01 to 2030-01-02",
+    )
+    assert result["status"] == "invalid_time_window"
+    assert result["research_executed"] is False
+    assert result["research_complete"] is False
