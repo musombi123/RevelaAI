@@ -68,7 +68,7 @@ _STOP = {
     "last", "hours", "hour", "days", "day", "week", "weeks", "month", "months",
     "the", "a", "an", "is", "are", "was", "were", "in", "on", "at", "for", "of",
     "to", "and", "or", "with", "around", "near", "nearby", "my", "area", "happening",
-    "wa", "na", "ya", "katika", "zilizopita",
+    "wa", "na", "ya", "katika", "zilizopita", "tafiti", "tafuta", "kuhusu", "kwa", "za",
 }
 _RELATIVE_LOCATION = re.compile(r"\b(?:around me|near me|nearby|in my area|where i am|my location)\b", re.I)
 _GEO_DEPENDENT_QUERY = re.compile(
@@ -1277,9 +1277,13 @@ def run_deep_research(
         item["published_at"] = item.get("published_at") or item.get("published") or item.get("publishedAt")
         item["updated_at"] = item.get("updated_at") or item.get("updatedAt")
         item["retrieved_at"] = item.get("retrieved_at") or now.isoformat()
-        item["country"] = item.get("country") or resolved["country"]
-        item["region"] = item.get("region") or resolved["region"]
-        item["city"] = resolved.get("city") or None
+        # These fields describe the publisher/source origin, not the user's
+        # requested search area. Never stamp the target city/country onto a
+        # source whose own origin is unknown.
+        source_country = str(item.get("country") or "").strip().upper()
+        item["country"] = source_country if source_country not in {"", "GLOBAL"} else None
+        item["region"] = item.get("region") or None
+        item["city"] = item.get("city") or None
         item["source_type"], item["source_classification"] = _source_category(item)
         item["relevance_score"] = round(_relevance(item, plan["topic"]), 3)
         item["geographical_relevance"] = round(_geo_relevance(item, resolved), 3)
