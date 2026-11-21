@@ -68,6 +68,7 @@ _STOP = {
     "last", "hours", "hour", "days", "day", "week", "weeks", "month", "months",
     "the", "a", "an", "is", "are", "was", "were", "in", "on", "at", "for", "of",
     "to", "and", "or", "with", "around", "near", "nearby", "my", "area", "happening",
+    "wa", "na", "ya",
 }
 _RELATIVE_LOCATION = re.compile(r"\b(?:around me|near me|nearby|in my area|where i am|my location)\b", re.I)
 _GEO_DEPENDENT_QUERY = re.compile(
@@ -433,6 +434,16 @@ def parse_publication_date(value: Any) -> datetime | None:
 
 def _topic(query: str) -> str:
     text = re.sub(r"https?://\S+", " ", str(query or ""))
+    # Normalize common East African Swahili terms to English research concepts
+    # while retaining the original wording in the generated query variants.
+    for pattern, replacement in (
+        (r"\bvyuo\s+vikuu\b", "university"),
+        (r"\bchuo\s+kikuu\b", "university"),
+        (r"\bwafanyakazi\b", "staff"),
+        (r"\bwahadhiri\b", "lecturers"),
+        (r"\bmgomo\b", "strike"),
+    ):
+        text = re.sub(pattern, replacement, text, flags=re.I)
     text = re.sub(r"\b(?:over\s+the\s+|during\s+the\s+|within\s+the\s+)?(?:last|past|previous)\s+\d+\s+(?:hours?|hrs?|days?|weeks?)\b", " ", text, flags=re.I)
     text = re.sub(r"\b(?:research|investigate|search|find|look up|deep research|latest|current|today|now|around me|near me)\b", " ", text, flags=re.I)
     text = re.sub(r"\s+", " ", text).strip(" .?!,:;")
