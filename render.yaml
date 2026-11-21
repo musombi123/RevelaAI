@@ -45,7 +45,11 @@ services:
         sync: false
       - key: BRAVE_SEARCH_API_KEY
         sync: false
-      - key: BING_SEARCH_API_KEY
+      # Optional self-hosted Bing-compatible proxy. The retired classic Bing
+      # Search REST endpoint is intentionally not called by the application.
+      - key: BING_SEARCH_API_ENDPOINT
+        sync: false
+      - key: BING_SEARCH_GATEWAY_KEY
         sync: false
       - key: GOOGLE_CSE_API_KEY
         sync: false
