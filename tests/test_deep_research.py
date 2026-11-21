@@ -959,3 +959,73 @@ def test_common_country_timezones_are_resolved_from_explicit_query():
     assert location["country"] == "FR"
     assert location["country_name"] == "France"
     assert location["timezone"] == "Europe/Paris"
+
+
+def test_custom_date_range_adds_provider_date_operators_once(monkeypatch):
+    captured = {}
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        research,
+        "_serpapi",
+        lambda query, country, news, limit: captured.update(
+            query=query, country=country, news=news, limit=limit
+        ) or [],
+    )
+    start = research.parse_time_window(
+        "Research reports 2026-11-10 to 2026-11-15",
+        timezone_name="Africa/Nairobi",
+    )
+    providers = dict(research._provider_functions(
+        "university staff strike",
+        "KE",
+        "ke",
+        True,
+        "",
+        "en",
+        5,
+        start,
+    ))
+    providers["serpapi"]()
+    assert captured["query"] == "university staff strike after:2026-11-10 before:2026-11-16"
+    assert captured["query"].count("after:") == 1
+    assert captured["query"].count("before:") == 1
+
+
+def test_gdelt_uses_exact_custom_range_start_and_end_parameters(monkeypatch):
+    response = Mock()
+    response.json.return_value = {"articles": []}
+    captured = {}
+    def fake_request(url, *, params=None, **kwargs):
+        captured.update(url=url, params=params)
+        return response
+    monkeypatch.setattr(research, "_request", fake_request)
+    window = research.parse_time_window(
+        "Research reports 2026-11-10 to 2026-11-15",
+        timezone_name="Africa/Nairobi",
+    )
+    assert window is not None
+    assert research._gdelt("university staff strike", "KE", "", 10, window) == []
+    assert captured["params"]["startdatetime"] == window["start"].strftime("%Y%m%d%H%M%S")
+    assert captured["params"]["enddatetime"] == window["end"].strftime("%Y%m%d%H%M%S")
+    assert "timespan" not in captured["params"]
+
+
+def test_custom_date_range_run_does_not_fall_back_to_rolling_month(monkeypatch):
+    monkeypatch.setattr(research, "_cache_get", lambda *args: None)
+    monkeypatch.setattr(research, "_cache_set", lambda *args: None)
+    seen = []
+    def fake_batch(queries, **kwargs):
+        seen.append({"queries": list(queries), **kwargs})
+        return [], [], [{"query": q, "provider": "gdelt"} for q in queries]
+    monkeypatch.setattr(research, "_run_search_batch", fake_batch)
+    result = research.run_deep_research(
+        "Research university staff strike reports",
+        location={"country": "Kenya", "country_code": "KE", "timezone": "Africa/Nairobi"},
+        time_window="2026-11-10 to 2026-11-15",
+        force_refresh=True,
+    )
+    assert result["time_window"]["label"] == "2026-11-10_to_2026-11-15"
+    assert seen
+    assert all(batch["freshness"] == "" for batch in seen)
+    assert all(batch["time_window"]["label"] == "2026-11-10_to_2026-11-15" for batch in seen)
+    assert all("after:" not in query for batch in seen for query in batch["queries"])
