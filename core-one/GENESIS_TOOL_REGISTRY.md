@@ -27,7 +27,7 @@ Set these only as server-side Render environment variables. Do not place values 
 | --- | --- | --- |
 | `GENESIS_ADMIN_TOKEN` | Genesis and gateway (gateway references Genesis service) | Server-to-server API authentication |
 | `GENESIS_SIGNING_KEY` | Genesis | Base64-encoded Ed25519 32-byte seed or 64-byte private key |
-| `GENESIS_REGISTRY_DIR` | Genesis | Persistent signed registry root; Render mounts the Genesis data disk here |
+| `GENESIS_REGISTRY_DIR` | Genesis | Registry directory. In the current free Render Blueprint this is on the ephemeral filesystem, not a persistent disk. |
 | `GENESIS_OWNER_APPROVAL_TOKEN` | Genesis and gateway | Separate owner-approval credential for Tier 1–2 activation/rollback |
 | `GENESIS_ACTION_APPROVAL_TOKEN` | Genesis and gateway | Separate action-approval credential for Tier 2 confirmation |
 | `GENESIS_OWNER_USER_IDS` | Gateway | Comma-separated identity allowlist of owners permitted to approve Tier 1–2 activation/rollback |
@@ -38,7 +38,9 @@ Set these only as server-side Render environment variables. Do not place values 
 | `GENESIS_TRUST_PROXY_TLS` | Genesis | Explicit trust that Render terminates public TLS at its proxy |
 | `GENESIS_BASE_URL` | Gateway and any existing authorized server-side consumers | Genesis service base URL |
 
-The gateway's existing provider order remains Gemini, Hugging Face and MVI. The optional Genesis model adapter is not a new RevelaAI text provider. Empty `GENESIS_MODEL_BASE_URL` disables that adapter; Genesis remains deterministic/model-free. Render's Blueprint defines a persistent disk for the registry, but persistence and signing must be verified after the Blueprint is applied.
+The gateway's existing provider order remains Gemini, Hugging Face and MVI. The optional Genesis model adapter is not a new RevelaAI text provider. Empty `GENESIS_MODEL_BASE_URL` disables that adapter; Genesis remains deterministic/model-free.
+
+**Current deployment durability limitation:** the repository's current `render.yaml` places `genesis-core-one-free` on Render's free plan and does not declare a `disk:` mount. Therefore `GENESIS_REGISTRY_DIR=./.revela-state/genesis/tool-registry` is on an ephemeral filesystem. Signed artifacts, active pointers, sandbox evidence, invention files and other local Genesis state can be lost when the service is restarted, spun down or redeployed. Do not treat the signed registry as durable until a persistent storage strategy is configured. Render does not attach persistent disks to free web services; moving Genesis to a paid instance and mounting a disk has an ongoing cost and must be an explicit deployment decision. A durable external storage/database adapter is an alternative but is not implemented by this Blueprint.
 
 ## Genesis API routes
 
