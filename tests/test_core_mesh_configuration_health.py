@@ -4,7 +4,7 @@ from ai import core_mesh
 def test_configuration_health_lists_names_without_secret_values(monkeypatch):
     monkeypatch.setenv("RENDER", "true")
     for name in (
-        "USECT_ZERO_URL", "USECT_ZERO_BASE_URL", 
+        "USECT_ZERO_URL", "USECT_ZERO_BASE_URL", "REVELAAI_CORE_SERVICE_TOKEN", 
         
         "GENESIS_BASE_URL", 
         "GENESIS_ORCHESTRATOR_TOOLS_ENABLED", "MIND_BASE_URL",
@@ -47,10 +47,11 @@ def test_configuration_health_detects_shared_gateway_credential_rejected_by_gene
         else {"reason": "upstream_http_401"}
     ))
     report = core_mesh.get_core_mesh_configuration_health()
-    genesis = next(item for item in report["items"] if item["name"] == "REVELAAI_CORE_SERVICE_TOKEN")
-    assert genesis["configured"] is True
-    assert genesis["valid"] is False
-    assert "rejected" in genesis["message"].lower()
+    shared = next(item for item in report["items"] if item["name"] == "REVELAAI_CORE_SERVICE_TOKEN")
+    assert shared["configured"] is True
+    genesis_probe = report["core_probes"]["genesis"]
+    assert genesis_probe["authenticated_status_reachable"] is False
+    assert genesis_probe["reason"] == "upstream_http_401"
 
 def test_configuration_health_distinguishes_missing_private_routes_from_down_services(monkeypatch):
     monkeypatch.setenv("RENDER", "true")
