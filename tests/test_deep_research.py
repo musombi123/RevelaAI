@@ -1029,3 +1029,15 @@ def test_custom_date_range_run_does_not_fall_back_to_rolling_month(monkeypatch):
     assert all(batch["freshness"] == "" for batch in seen)
     assert all(batch["time_window"]["label"] == "2026-11-10_to_2026-11-15" for batch in seen)
     assert all("after:" not in query for batch in seen for query in batch["queries"])
+
+
+def test_kenya_university_strike_plan_reaches_both_official_domains():
+    location = research.resolve_research_location("Research university staff strike in Kenya")
+    plan = research.build_research_plan(
+        "Research university staff strike over the past 24 hours",
+        location,
+        research.parse_time_window("over the past 24 hours"),
+    )
+    assert plan["query_budget"] >= 9
+    assert any("site:*.ac.ke" in query for query in plan["queries"])
+    assert any("site:education.go.ke" in query for query in plan["queries"])
