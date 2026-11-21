@@ -51,8 +51,40 @@ _TIME_WINDOW = re.compile(r"\b(?:over\s+the\s+|during\s+the\s+|within\s+the\s+|i
 _COUNTRY_TZ = {
     "KE": "Africa/Nairobi", "TZ": "Africa/Dar_es_Salaam", "UG": "Africa/Kampala",
     "RW": "Africa/Kigali", "ZA": "Africa/Johannesburg", "NG": "Africa/Lagos",
+    "GH": "Africa/Accra", "ET": "Africa/Addis_Ababa", "EG": "Africa/Cairo",
+    "MA": "Africa/Casablanca", "SN": "Africa/Dakar",
     "GB": "Europe/London", "US": "America/New_York", "CA": "America/Toronto",
-    "IN": "Asia/Kolkata", "JP": "Asia/Tokyo", "AU": "Australia/Sydney",
+    "DE": "Europe/Berlin", "FR": "Europe/Paris", "ES": "Europe/Madrid",
+    "IT": "Europe/Rome", "NL": "Europe/Amsterdam", "CH": "Europe/Zurich",
+    "SE": "Europe/Stockholm", "NO": "Europe/Oslo", "PT": "Europe/Lisbon",
+    "PL": "Europe/Warsaw", "UA": "Europe/Kyiv", "RU": "Europe/Moscow",
+    "TR": "Europe/Istanbul",
+    "IN": "Asia/Kolkata", "PK": "Asia/Karachi", "BD": "Asia/Dhaka",
+    "LK": "Asia/Colombo", "NP": "Asia/Kathmandu", "CN": "Asia/Shanghai",
+    "JP": "Asia/Tokyo", "KR": "Asia/Seoul", "SA": "Asia/Riyadh",
+    "AE": "Asia/Dubai", "IL": "Asia/Jerusalem", "IR": "Asia/Tehran",
+    "ID": "Asia/Jakarta", "TH": "Asia/Bangkok", "VN": "Asia/Ho_Chi_Minh",
+    "MY": "Asia/Kuala_Lumpur", "SG": "Asia/Singapore",
+    "AU": "Australia/Sydney", "NZ": "Pacific/Auckland",
+    "BR": "America/Sao_Paulo", "MX": "America/Mexico_City",
+    "AR": "America/Argentina/Buenos_Aires", "CL": "America/Santiago",
+    "CO": "America/Bogota", "PE": "America/Lima",
+}
+_COUNTRY_NAMES = {
+    "KE": "Kenya", "TZ": "Tanzania", "UG": "Uganda", "RW": "Rwanda",
+    "ZA": "South Africa", "NG": "Nigeria", "GH": "Ghana", "ET": "Ethiopia",
+    "EG": "Egypt", "MA": "Morocco", "SN": "Senegal", "GB": "United Kingdom",
+    "US": "United States", "CA": "Canada", "DE": "Germany", "FR": "France",
+    "ES": "Spain", "IT": "Italy", "NL": "Netherlands", "CH": "Switzerland",
+    "SE": "Sweden", "NO": "Norway", "PT": "Portugal", "PL": "Poland",
+    "UA": "Ukraine", "RU": "Russia", "TR": "Turkey", "IN": "India",
+    "PK": "Pakistan", "BD": "Bangladesh", "LK": "Sri Lanka", "NP": "Nepal",
+    "CN": "China", "JP": "Japan", "KR": "South Korea", "SA": "Saudi Arabia",
+    "AE": "United Arab Emirates", "IL": "Israel", "IR": "Iran",
+    "ID": "Indonesia", "TH": "Thailand", "VN": "Vietnam", "MY": "Malaysia",
+    "SG": "Singapore", "AU": "Australia", "NZ": "New Zealand", "BR": "Brazil",
+    "MX": "Mexico", "AR": "Argentina", "CL": "Chile", "CO": "Colombia",
+    "PE": "Peru",
 }
 _CITY_COUNTRY = {
     "nairobi": ("KE", "Africa/Nairobi"), "mombasa": ("KE", "Africa/Nairobi"),
@@ -127,6 +159,18 @@ def resolve_research_location(
 
     city_key = explicit_city.casefold()
     known_city = _CITY_COUNTRY.get(city_key)
+    authorized_coordinates = None
+    if supplied.get("permission_granted") is True and supplied.get("source") == "browser_permission":
+        try:
+            lat, lon = float(supplied.get("latitude")), float(supplied.get("longitude"))
+            if -90 <= lat <= 90 and -180 <= lon <= 180:
+                authorized_coordinates = {
+                    "latitude": lat,
+                    "longitude": lon,
+                    "accuracy_m": supplied.get("accuracy_m"),
+                }
+        except (TypeError, ValueError):
+            authorized_coordinates = None
     if explicit_country:
         resolved_country = explicit_country
         source = "explicit_query"
@@ -139,6 +183,10 @@ def resolve_research_location(
         resolved_country = country_code(supplied.get("country_code") or supplied.get("country"))
         source = str(supplied.get("source") or "user_selected")
         confidence = str(supplied.get("confidence") or "high")
+    elif authorized_coordinates and not explicit_city:
+        resolved_country = "GLOBAL"
+        source = "browser_permission"
+        confidence = "high"
     elif country and country_code(country) != "GLOBAL":
         resolved_country = country_code(country)
         source = "user_selected"
@@ -174,33 +222,21 @@ def resolve_research_location(
     relative = bool(_RELATIVE_LOCATION.search(str(query or "")))
     geo_dependent = bool(_GEO_DEPENDENT_QUERY.search(str(query or "")))
     explicit_global = bool(_GLOBAL_SCOPE_QUERY.search(str(query or "")))
-    has_geography = bool(city or region or resolved_country != "GLOBAL")
+    coords = authorized_coordinates if not explicit_place else None
+    has_geography = bool(city or region or resolved_country != "GLOBAL" or coords)
     needs_location = (relative or (geo_dependent and not explicit_global)) and not has_geography
-    coords = None
-    if not explicit_place and supplied.get("permission_granted") is True and supplied.get("source") == "browser_permission":
-        try:
-            lat, lon = float(supplied.get("latitude")), float(supplied.get("longitude"))
-            if -90 <= lat <= 90 and -180 <= lon <= 180:
-                coords = {"latitude": lat, "longitude": lon,
-                          "accuracy_m": supplied.get("accuracy_m")}
-        except (TypeError, ValueError):
-            coords = None
     return {
         "country": resolved_country,
-        "country_name": (
-            "Kenya" if resolved_country == "KE" else "Tanzania" if resolved_country == "TZ"
-            else "Uganda" if resolved_country == "UG" else "South Africa" if resolved_country == "ZA"
-            else "Rwanda" if resolved_country == "RW" else "Nigeria" if resolved_country == "NG"
-            else "United Kingdom" if resolved_country == "GB" else "United States" if resolved_country == "US"
-            else "Canada" if resolved_country == "CA" else "India" if resolved_country == "IN"
-            else "Japan" if resolved_country == "JP" else "Australia" if resolved_country == "AU"
-            else str(supplied.get("country") or "")
-        ),
+        "country_name": _COUNTRY_NAMES.get(resolved_country, str(supplied.get("country") or "")),
         "region": region,
         "city": city,
         "label": (
             ", ".join(x for x in (city, region, resolved_country) if x != "GLOBAL")
-            if explicit_place else str(supplied.get("label") or ", ".join(x for x in (city, region, resolved_country) if x != "GLOBAL"))
+            if explicit_place else str(
+                supplied.get("label")
+                or ", ".join(x for x in (city, region, resolved_country) if x != "GLOBAL")
+                or (f"{coords['latitude']:.5f}, {coords['longitude']:.5f}" if coords else "")
+            )
         )[:240],
         "timezone": tz,
         "coordinates": coords,
@@ -331,8 +367,15 @@ def build_research_plan(
     topic = _topic(query)
     country = str(location.get("country") or "GLOBAL")
     country_label = str(location.get("country_name") or country)
+    coordinate_label = ""
+    if isinstance(location.get("coordinates"), dict):
+        coordinate_label = (
+            f"{location['coordinates'].get('latitude')}, "
+            f"{location['coordinates'].get('longitude')}"
+        )
     geo = " ".join(x for x in (location.get("city"), location.get("region"),
-                                country_label if country != "GLOBAL" else "") if x)
+                                country_label if country != "GLOBAL" else "",
+                                coordinate_label) if x)
     current = bool(time_window or re.search(r"\b(latest|recent|today|now|breaking|strike|happening|current|past \d+ hours?)\b", query, re.I))
     queries: list[str] = []
     def add(value: str):
