@@ -239,11 +239,39 @@ def _dashboard_snapshot() -> dict:
     zero_online = _is_online(zero_health)
     one_online = _is_online(one_health) and _is_online(one_status)
     two_online = _is_online(two_health)
-    # The registry list endpoint returns {tools, count} without a status field.
-    registry_tools = one_registry.get("tools") if isinstance(one_registry.get("tools"), list) else []
-    registry_ready = "reason" not in one_registry and isinstance(one_registry.get("tools"), list)
-    active_signed_tools_count = sum(
-        1 for item in registry_tools if isinstance(item, dict) and item.get("active") is True
+    # Keep registry reachability separate from signing readiness. An empty but
+    # reachable registry is a known zero; a failed probe is an unknown count.
+    registry_available = (
+        "reason" not in one_registry
+        and isinstance(one_registry.get("tools"), list)
+    )
+    registry_tools = one_registry.get("tools", []) if registry_available else []
+    registry_active_count = (
+        sum(
+            1 for item in registry_tools
+            if isinstance(item, dict) and item.get("active") is True
+        )
+        if registry_available else None
+    )
+    genesis_signing_key_state = one_health.get("signing_key_configured")
+    if not registry_available:
+        registry_status = "unavailable"
+        registry_failure_reason = str(
+            one_registry.get("reason") or "genesis_registry_unavailable"
+        )[:80]
+    elif genesis_signing_key_state is True:
+        registry_status = "ready"
+        registry_failure_reason = None
+    elif genesis_signing_key_state is False:
+        registry_status = "signing_key_missing"
+        registry_failure_reason = "genesis_signing_key_not_configured"
+    else:
+        registry_status = "signing_key_unknown"
+        registry_failure_reason = "genesis_signing_key_status_unknown"
+    registry_ready = registry_status == "ready"
+    orchestrator_tools_enabled = (
+        os.getenv("GENESIS_ORCHESTRATOR_TOOLS_ENABLED", "").strip().lower()
+        in {"1", "true", "yes", "on"}
     )
 
     guardian = one_status.get("guardian") if isinstance(one_status.get("guardian"), dict) else {}
@@ -303,8 +331,11 @@ def _dashboard_snapshot() -> dict:
                 "guardian_ready": guardian.get("ready"),
                 "queue": {str(k): v for k, v in queue.items() if isinstance(v, (int, float))},
                 "invention_count": one_status.get("invention_count", one_tools.get("count")),
+                "signed_tool_registry_available": registry_available,
                 "signed_tool_registry_ready": registry_ready,
-                "active_signed_tools_count": active_signed_tools_count,
+                "signed_tool_registry_status": registry_status,
+                "signed_tool_registry_failure_reason": registry_failure_reason,
+                "active_signed_tools_count": registry_active_count,
                 "failure_reason": None if one_online else str(one_health.get("reason") or one_status.get("reason") or "genesis_unavailable")[:80],
                 "automatic_merge": False,
             },
@@ -346,10 +377,19 @@ def _dashboard_snapshot() -> dict:
             ),
             "zero_admin_actions_ready": bool(core_admin_token("zero")),
             "genesis_proxy_credential_configured": bool(os.getenv("GENESIS_ADMIN_TOKEN") or os.getenv("GENESIS_TOKEN")),
-            "genesis_orchestrator_tools_enabled": os.getenv("GENESIS_ORCHESTRATOR_TOOLS_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"},
-            "genesis_signing_key_configured": one_health.get("signing_key_configured"),
+            "genesis_orchestrator_tools_enabled": orchestrator_tools_enabled,
+            "genesis_signing_key_configured": genesis_signing_key_state,
+            "genesis_registry_available": registry_available,
             "genesis_registry_ready": registry_ready,
-            "active_signed_tools_count": active_signed_tools_count,
+            "genesis_registry_status": registry_status,
+            "genesis_registry_failure_reason": registry_failure_reason,
+            "genesis_signed_tools_ready_to_dispatch": bool(
+                orchestrator_tools_enabled
+                and registry_ready
+                and registry_active_count is not None
+                and registry_active_count > 0
+            ),
+            "active_signed_tools_count": registry_active_count,
             "write_credentials_configured": bool(core_admin_token("mind")),
             "core_mesh_operator_allowlist_configured": bool((os.getenv("CORE_MESH_ADMIN_USER_IDS") or os.getenv("META_ENGINEER_ADMIN_USER_IDS") or "").strip()),
         },
