@@ -111,12 +111,12 @@ func main() {
 		)
 
 		log.Print(
-			"USECT-ZERO admin token is configured; token value is not logged",
+			"USECT-ZERO RevelaAI service credential is configured; token value is not logged",
 		)
 
-		if token := os.Getenv("USECT_ZERO_ADMIN_TOKEN"); len(token) < 32 {
+		if token := os.Getenv("REVELAAI_CORE_SERVICE_TOKEN"); len(token) < 32 {
 			log.Print(
-				"WARNING: USECT_ZERO_ADMIN_TOKEN is shorter than 32 bytes; " +
+				"WARNING: REVELAAI_CORE_SERVICE_TOKEN is shorter than 32 bytes; " +
 					"use a long, randomly generated secret",
 			)
 		}
@@ -159,25 +159,25 @@ func main() {
 // api.New(k) must use this same server-side environment variable for its
 // admin authentication checks.
 func requireAdminToken() error {
-	token, exists := os.LookupEnv("USECT_ZERO_ADMIN_TOKEN")
+	token, exists := os.LookupEnv("REVELAAI_CORE_SERVICE_TOKEN")
 
 	if !exists || strings.TrimSpace(token) == "" {
 		return errors.New(
-			"admin authentication is not configured: set USECT_ZERO_ADMIN_TOKEN " +
+			"RevelaAI service authentication is not configured: set REVELAAI_CORE_SERVICE_TOKEN " +
 				"on the server before starting in serve mode",
 		)
 	}
 
 	if token != strings.TrimSpace(token) {
 		return errors.New(
-			"USECT_ZERO_ADMIN_TOKEN contains leading or trailing whitespace; " +
+			"REVELAAI_CORE_SERVICE_TOKEN contains leading or trailing whitespace; " +
 				"set the exact secret value without surrounding whitespace",
 		)
 	}
 
 	if strings.ContainsAny(token, "\r\n\x00") {
 		return errors.New(
-			"USECT_ZERO_ADMIN_TOKEN contains invalid control characters",
+			"REVELAAI_CORE_SERVICE_TOKEN contains invalid control characters",
 		)
 	}
 
