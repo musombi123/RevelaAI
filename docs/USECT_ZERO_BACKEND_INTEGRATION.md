@@ -18,7 +18,7 @@ export USECT_ZERO_ADMIN_TOKEN='replace-with-a-long-random-secret'
 ./core-zero/usect-zero -mode serve -root . -listen 127.0.0.1:8780
 ```
 
-For local development, set the core URL and the matching server-side admin token for the two local processes. If testing the RevelaAI brain tools locally, set the same random `USECT_ZERO_BRAIN_TOKEN` in both processes. Production does not require manually creating that brain token: the Render Blueprint generates it on the private core and links it to RevelaAI. The HTTP client uses a fixed 10-second connect/read timeout.
+For local development, set the core URL and the matching server-side admin token for the two local processes. If testing the RevelaAI brain tools locally, set the same random `USECT_ZERO_BRAIN_TOKEN` in both processes. Production does not require manually creating that brain token: the Render Blueprint generates it on the ZERO service and links it to RevelaAI. The HTTP client uses a fixed 10-second connect/read timeout.
 
 The current Render Blueprint links `USECT_ZERO_URL` and `USECT_ZERO_BASE_URL` to the ZERO service's assigned HTTPS URL through `USECT_ZERO_PUBLIC_URL`. The adapter also retains support for a Render private `host:port` reference for deployments that deliberately use private networking. Do not expose the core's admin-token routes to untrusted clients. The Blueprint does not require a per-tool URL: RevelaAI routes each named capability through its internal ZERO dispatcher and fixed allowlisted core paths.
 
@@ -32,16 +32,16 @@ The current `render.yaml` describes the public FastAPI RevelaAI gateway and a se
 - The new ZERO store starts empty. Data on a previous ephemeral or unreachable core instance is not automatically migrated; preserve/export it first if that instance can still be accessed.
 
 
-The local HTTP URL above is suitable only when both processes share the same host/network namespace. In production, the Render Blueprint supplies `USECT_ZERO_URL` through the private-service reference. Do not expose the Go admin endpoints directly to the public internet. If the service crosses an untrusted network, use TLS and network access controls.
+The local HTTP URL above is suitable only when both processes share the same host/network namespace. In production, the Render Blueprint supplies `USECT_ZERO_URL` through the service reference to the assigned HTTPS URL. Do not expose the Go admin endpoints directly to the public internet or pass the service credentials to a browser. If the service crosses an untrusted network, use TLS and network access controls.
 
-The backend's `USECT_ZERO_ADMIN_TOKEN` must match the Go core secret. The Flask route only sends it after the existing authoritative platform-admin check succeeds. Do not send this token from the browser. Never forward the frontend's bearer JWT to the Go service.
+The RevelaAI gateway's `USECT_ZERO_ADMIN_TOKEN` must match the Go core secret. The FastAPI route only sends it after the existing authoritative platform-admin check succeeds. Do not send this token from the browser. Never forward the frontend's bearer JWT to the Go service.
 
 ## Production readiness checklist
 
 - The current Blueprint uses the assigned HTTPS service URL. The core's admin routes still require server-side credentials and must never be called directly from a browser.
 - Configure gateway/ingress rate limits for the public `POST /api/usect-zero/keys/request` route before accepting external traffic. The adapter bounds payloads but does not implement a shared, multi-instance rate limiter.
 - The current Go core persists key requests, issued-key hashes, baseline, evidence and audit events as files under `core-zero/state/`, `core-zero/evidence/` and `core-zero/audit_log/`. On a host with ephemeral storage, those records can be lost on restart/redeploy. Use persistent storage with restricted permissions and backups, or move the storage layer to a durable database before production key issuance.
-- Sync the Render Blueprint so the private service address and generated credentials are linked. Do not add a manual enable flag or timeout override. Keep the admin token separate from the generated brain token.
+- Sync the Render Blueprint so the service URL and generated credentials are linked. Do not add a manual per-tool URL, manual enable flag or timeout override. Keep the admin token separate from the generated brain token.
 
 ## Backend routes
 
