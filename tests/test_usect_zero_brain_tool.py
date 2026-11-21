@@ -70,8 +70,8 @@ def test_radar_requires_user_supplied_current_and_candidate_evidence():
     assert args == supplied
 
 
-def test_execution_uses_dedicated_scoped_key_and_redacts_repository_root(monkeypatch):
-    monkeypatch.setenv("USECT_ZERO_BRAIN_TOKEN", "brain-tool-key")
+def test_execution_uses_shared_gateway_credential_and_redacts_repository_root(monkeypatch):
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "revelaai-shared-service-key")
     core_call = Mock(return_value=type("Reply", (), {
         "status_code": 200,
         "payload": {
@@ -103,13 +103,14 @@ def test_execution_uses_dedicated_scoped_key_and_redacts_repository_root(monkeyp
         "GET",
         "/v1/scan",
         body=None,
-        api_key="brain-tool-key",
+        api_key=None,
         admin=False,
+        gateway_scope="scan:read",
     )
 
 
-def test_matched_tool_fails_closed_when_generated_brain_token_is_missing(monkeypatch):
-    monkeypatch.delenv("USECT_ZERO_BRAIN_TOKEN", raising=False)
+def test_matched_tool_fails_closed_when_shared_gateway_credential_is_missing(monkeypatch):
+    monkeypatch.delenv("REVELAAI_CORE_SERVICE_TOKEN", raising=False)
     core_call = Mock(side_effect=AssertionError("missing token must not call the core"))
     monkeypatch.setattr(tools, "request_core", core_call)
 
@@ -117,13 +118,13 @@ def test_matched_tool_fails_closed_when_generated_brain_token_is_missing(monkeyp
 
     assert outcome is not None
     assert outcome["status"] == "unavailable"
-    assert outcome["error_code"] == "usect_zero_brain_token_missing"
+    assert outcome["error_code"] == "revelaai_core_service_token_missing"
     assert outcome["fallback"] is False
     core_call.assert_not_called()
 
 
-def test_tool_key_is_not_a_provider_key_or_admin_token(monkeypatch):
-    monkeypatch.setenv("USECT_ZERO_BRAIN_TOKEN", "scoped-developer-key")
+def test_tool_uses_gateway_identity_without_provider_or_admin_token(monkeypatch):
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "revelaai-shared-service-key")
     core_call = Mock(return_value=type("Reply", (), {
         "status_code": 200,
         "payload": {"status": "ok", "read_only": True},
@@ -133,7 +134,7 @@ def test_tool_key_is_not_a_provider_key_or_admin_token(monkeypatch):
     tools.execute_tool("scan")
 
     assert core_call.call_args.kwargs["admin"] is False
-    assert core_call.call_args.kwargs["api_key"] == "scoped-developer-key"
+    assert core_call.call_args.kwargs["api_key"] == "revelaai-shared-service-key"
 
 
 def test_primary_brain_does_not_invoke_model_when_required_tool_is_unavailable(monkeypatch):
@@ -173,7 +174,7 @@ def test_primary_brain_does_not_invoke_model_when_required_tool_is_unavailable(m
                     "status": "unavailable",
                     "executed": False,
                     "fallback": False,
-                    "error_code": "usect_zero_brain_token_missing",
+                    "error_code": "revelaai_core_service_token_missing",
                 },
             )
 
