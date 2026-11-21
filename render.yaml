@@ -146,6 +146,10 @@ services:
   # Core services are free Render web services. Render assigns their HTTPS URLs;
   # the Blueprint links RENDER_EXTERNAL_URL automatically so no URL is pasted
   # into the Dashboard. Their APIs still require their existing service tokens.
+  # The free plan has no persistent disk: files under the service root are
+  # ephemeral across restarts, spin-down and redeploys. Do not treat Genesis
+  # signed artifacts or ZERO local state as durable until paid/external storage
+  # is explicitly provisioned.
   # Free web services sleep when idle and have ephemeral filesystems (no disks).
   - type: web
     name: usect-zero-core-free

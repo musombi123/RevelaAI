@@ -24,7 +24,12 @@ def test_read_only_catalogue_is_available_without_automation():
     assert "revelaai_get_core_status" in names
     assert "revelaai_get_learning_status" in names
     assert "revelaai_verify_seed" in names
-    assert "usect_zero_scan_repository" in names
+    assert {
+        "usect_zero_scan_repository",
+        "usect_zero_list_assembly_templates",
+        "usect_zero_list_assembly_board_profiles",
+        "usect_zero_diagnostics",
+    } <= names
 
     assert "revelaai_plan_tool" not in names
     assert "revelaai_draft_feature" not in names
@@ -38,6 +43,10 @@ def test_automation_catalogue_exposes_planning_but_not_operator_only_tools():
     assert "revelaai_plan_tool" in names
     assert "revelaai_draft_feature" in names
     assert "usect_zero_assemble_fixture" in names
+    assert "usect_zero_propose_healing" in names
+    assert "usect_zero_compare_evidence" in names
+    assert "usect_zero_bridge_plan" in names
+    assert "usect_zero_compile_rv_lang" in names
     assert "revelaai_propose_evolution" not in names
     assert "revelaai_request_mind_evolution" not in names
     assert "revelaai_inspect_meta_engineer" not in names
