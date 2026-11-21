@@ -46,6 +46,70 @@ def _max_chat_message_chars() -> int:
 MAX_CHAT_MESSAGE_CHARS = _max_chat_message_chars()
 
 
+
+def _public_research_metadata(result: dict[str, Any]) -> dict[str, Any] | None:
+    """Expose bounded research provenance without returning full crawled documents."""
+    orchestrator = result.get("orchestrator") if isinstance(result.get("orchestrator"), dict) else {}
+    online = orchestrator.get("online") if isinstance(orchestrator.get("online"), dict) else {}
+    if not online:
+        return None
+
+    sources = []
+    raw_sources = online.get("sources") if isinstance(online.get("sources"), list) else []
+    for item in raw_sources[:18]:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("canonical_url") or item.get("url") or "").strip()
+        if not url.startswith(("https://", "http://")):
+            continue
+        sources.append({
+            "title": str(item.get("title") or "")[:300],
+            "url": url[:2000],
+            "canonical_url": url[:2000],
+            "publisher": str(item.get("publisher") or item.get("source") or "")[:160],
+            "author": str(item.get("author") or "")[:160] or None,
+            "published_at": item.get("published_at") or item.get("published"),
+            "updated_at": item.get("updated_at"),
+            "retrieved_at": item.get("retrieved_at"),
+            "discovered_at": item.get("discovered_at"),
+            "source_type": str(item.get("source_type") or "web")[:60],
+            "source_classification": str(item.get("source_classification") or "")[:80],
+            "relevance_score": item.get("relevance_score"),
+            "geographical_relevance": item.get("geographical_relevance"),
+            "source_authority_hint": item.get("source_authority_hint"),
+            "freshness_status": str(item.get("freshness_status") or "date_unknown")[:60],
+            "verification_status": str(item.get("verification_status") or "unverified")[:80],
+            "extraction_status": str(item.get("extraction_status") or "unknown")[:60],
+            "snippet": str(item.get("snippet") or item.get("summary") or "")[:600],
+            "content_preview": str(item.get("content") or "")[:1200],
+        })
+
+    return {
+        "status": str(online.get("status") or "not_required")[:60],
+        "research_executed": online.get("research_executed") is True,
+        "research_complete": online.get("research_complete") is True,
+        "available": online.get("available") is True,
+        "query": str(online.get("query") or "")[:1000],
+        "topic": str(online.get("topic") or "")[:240],
+        "location": online.get("location") if isinstance(online.get("location"), dict) else None,
+        "time_window": online.get("time_window") if isinstance(online.get("time_window"), dict) else None,
+        "realtime": online.get("realtime") is True,
+        "freshness": str(online.get("freshness") or "unknown")[:40],
+        "research_plan": online.get("research_plan") if isinstance(online.get("research_plan"), dict) else None,
+        "queries_executed": online.get("queries_executed", [])[:32] if isinstance(online.get("queries_executed"), list) else [],
+        "providers_used": online.get("providers_used", [])[:16] if isinstance(online.get("providers_used"), list) else [],
+        "provider_count": online.get("provider_count", 0),
+        "provider_failures": online.get("provider_failures", [])[:16] if isinstance(online.get("provider_failures"), list) else [],
+        "source_count": online.get("source_count", len(sources)),
+        "inspected_source_count": online.get("inspected_source_count", 0),
+        "independent_domain_count": online.get("independent_domain_count", 0),
+        "progress": online.get("progress", [])[:24] if isinstance(online.get("progress"), list) else [],
+        "limitations": online.get("limitations", [])[:12] if isinstance(online.get("limitations"), list) else [],
+        "excluded_sources": online.get("excluded_sources", [])[:12] if isinstance(online.get("excluded_sources"), list) else [],
+        "sources": sources,
+    }
+
+
 def _load_personalization_context(user_oid) -> dict | None:
     if not user_oid:
         return None
@@ -325,6 +389,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                 reply = f"[Auto → {HUB_LABELS.get(hub, hub.title())}]\n\n{reply}"
             _record_brain_outcome(hub, True, started_at, result.get("provider"), result.get("model"))
             _persist_turn(user_oid, session_id, hub, message, reply)
+            research_metadata = _public_research_metadata(result)
             return JSONResponse({
                 "status": "success",
                 "data": {
@@ -349,6 +414,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                     "tool_execution": result.get("tool_execution"),
                     "context_processing": result.get("context_processing") or guardian_telemetry,
                     "legend_learning": legend_learning,
+                    "research": research_metadata,
                 },
             })
         logger.warning("Provider pipeline returned no usable answer")
