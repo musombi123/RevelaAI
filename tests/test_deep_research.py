@@ -728,3 +728,101 @@ def test_deep_mode_increases_query_budget_and_page_inspection_budget(monkeypatch
     assert result["research_plan"]["query_budget"] == research.MAX_DEEP_QUERIES
     assert observed["enriched"] > research.MAX_ENRICH
     assert observed["queries"] > research.MAX_QUERIES
+
+
+def test_research_metadata_survives_orchestrator_online_normalization(monkeypatch):
+    from ai import orchestrator as orchestrator_module
+
+    research_result = {
+        "available": True,
+        "runtime_available": True,
+        "status": "partial_evidence",
+        "query": "university staff strike",
+        "sources": [{
+            "title": "University strike update",
+            "url": "https://news.example.org/strike",
+        }],
+        "source_count": 1,
+        "research_executed": True,
+        "research_complete": True,
+        "research_plan": {"queries": ["university staff strike Kenya"]},
+        "queries_executed": [{"query": "university staff strike Kenya", "provider": "brave"}],
+        "providers_used": ["brave_news"],
+        "provider_failures": ["serpapi"],
+        "location": {"country": "KE", "city": "Nairobi"},
+        "time_window": {"label": "last_24_hours"},
+        "progress": [{"stage": "searching_news", "status": "completed"}],
+        "inspected_source_count": 1,
+        "independent_domain_count": 1,
+        "excluded_sources": [{"title": "old paper"}],
+        "limitations": ["Only one independent publisher was found."],
+        "errors": [{"provider": "serpapi", "code": "provider_http_error"}],
+        "duration_ms": 1200,
+    }
+    monkeypatch.setattr(orchestrator_module, "get_live_research", lambda **kwargs: research_result)
+    monkeypatch.setattr(orchestrator_module, "is_realtime_query", lambda _query: True)
+    instance = orchestrator_module.Orchestrator.__new__(orchestrator_module.Orchestrator)
+    monkeypatch.setattr(
+        orchestrator_module.Orchestrator,
+        "build_search_query",
+        lambda self, message, domain: "university staff strike Kenya",
+    )
+    online = instance.gather_online_data(
+        "Research university staff strike",
+        research_location={"country": "KE", "city": "Nairobi"},
+        research_timezone="Africa/Nairobi",
+    )
+    assert online["research_executed"] is True
+    assert online["research_plan"] == research_result["research_plan"]
+    assert online["queries_executed"] == research_result["queries_executed"]
+    assert online["provider_failures"] == ["serpapi"]
+    assert online["progress"] == research_result["progress"]
+    assert online["limitations"] == research_result["limitations"]
+    assert online["source_count"] == 1
+
+
+def test_chat_research_metadata_exposes_links_without_full_documents():
+    from fastapi_routes.chat import _public_research_metadata
+
+    result = {
+        "orchestrator": {
+            "online": {
+                "status": "partial_evidence",
+                "research_executed": True,
+                "research_complete": True,
+                "progress": [{"stage": "verifying_evidence", "status": "completed"}],
+                "sources": [{
+                    "title": "University staff strike update",
+                    "url": "https://news.example.org/strike",
+                    "publisher": "Example News",
+                    "published_at": "2026-11-21T08:00:00Z",
+                    "updated_at": None,
+                    "retrieved_at": "2026-11-21T09:00:00Z",
+                    "content": "Long article body " * 500,
+                    "extraction_status": "extracted",
+                    "verification_status": "page_inspected_unverified",
+                }, {
+                    "title": "Invalid link",
+                    "url": "javascript:alert(1)",
+                }],
+            }
+        }
+    }
+    metadata = _public_research_metadata(result)
+    assert metadata["research_executed"] is True
+    assert metadata["progress"][0]["stage"] == "verifying_evidence"
+    assert len(metadata["sources"]) == 1
+    assert metadata["sources"][0]["url"] == "https://news.example.org/strike"
+    assert len(metadata["sources"][0]["content_preview"]) <= 1200
+    assert metadata["sources"][0]["verification_status"] == "page_inspected_unverified"
+
+
+def test_geographic_query_expansion_uses_country_names_not_iso_only():
+    location = research.resolve_research_location("Research university staff strike in Kenya")
+    plan = research.build_research_plan(
+        "Research university staff strike over the past 24 hours",
+        location,
+        research.parse_time_window("over the past 24 hours"),
+    )
+    assert any("Kenya" in query for query in plan["queries"])
+    assert any("KE" not in query for query in plan["queries"] if "union" in query or "Ministry" in query)
