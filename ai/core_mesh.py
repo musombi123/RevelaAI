@@ -387,7 +387,7 @@ def _dashboard_snapshot() -> dict:
             "zero_enabled": usect_zero_is_enabled(),
             "zero_brain_dispatcher_enabled": zero_dispatcher_enabled,
             "zero_tool_dispatcher_ready": zero_dispatcher_ready,
-            "zero_registered_tool_count": len(ZERO_TOOL_CATALOG),
+            "zero_catalogue_tool_count": len(ZERO_TOOL_CATALOG),
             "zero_read_only_tool_count": zero_read_only_tool_count,
             "zero_action_tool_count": zero_action_tool_count,
             "zero_admin_actions_ready": bool(core_admin_token("zero")),
