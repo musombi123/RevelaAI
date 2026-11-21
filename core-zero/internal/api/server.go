@@ -29,7 +29,7 @@ import (
 const (
 	maxJSONBodyBytes = 1 << 20 // 1 MiB
 
-	adminTokenEnv = "USECT_ZERO_ADMIN_TOKEN"
+	gatewayTokenEnv = "REVELAAI_CORE_SERVICE_TOKEN"
 	corsOriginsEnv = "USECT_ZERO_CORS_ORIGINS"
 )
 
@@ -227,7 +227,7 @@ func applyCORS(w http.ResponseWriter, r *http.Request) bool {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set(
 			"Access-Control-Allow-Headers",
-			"Authorization, Content-Type, X-Admin-Token, X-API-Key, X-Device-Token",
+			"Content-Type, X-RevelaAI-Service-Token, X-RevelaAI-Tool-Scope, X-API-Key, X-Device-Token",
 		)
 		w.Header().Set(
 			"Access-Control-Allow-Methods",
@@ -281,18 +281,11 @@ func (s *Server) adminOK(r *http.Request) bool {
 	if s == nil || r == nil {
 		return false
 	}
-
-	configured := strings.TrimSpace(os.Getenv(adminTokenEnv))
+	configured := strings.TrimSpace(os.Getenv(gatewayTokenEnv))
 	if configured == "" {
-		// Fail closed when no admin token is configured.
 		return false
 	}
-
-	given := strings.TrimSpace(r.Header.Get("X-Admin-Token"))
-	if given == "" {
-		given = bearerCredential(r.Header.Get("Authorization"))
-	}
-
+	given := strings.TrimSpace(r.Header.Get("X-RevelaAI-Service-Token"))
 	return constantTimeTokenEqual(given, configured)
 }
 
@@ -301,7 +294,7 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 		replyJSON(w, http.StatusUnauthorized, apiError{
 			Status:  "error",
 			Code:    "admin_approval_required",
-			Message: "A valid USECT-ZERO admin token is required; no action was executed.",
+			Message: "A valid RevelaAI gateway service credential is required; no action was executed.",
 		})
 		return false
 	}
@@ -332,40 +325,41 @@ func (s *Server) requireScope(
 		return "", false
 	}
 
-	key := strings.TrimSpace(r.Header.Get("X-API-Key"))
-	if key == "" {
-		replyJSON(w, http.StatusUnauthorized, apiError{
-			Status:  "error",
-			Code:    "api_key_or_scope_required",
-			Message: "Supply an active X-API-Key with scope " + scope + ". Key requests remain pending until human approval.",
-		})
-		return "", false
-	}
-
-	// The generated service-to-service brain token is distinct from human-issued
-	// developer keys and admin credentials. It can invoke only bounded read/proposal
-	// scopes; administrator actions use a separate credential and route.
-	brainToken := strings.TrimSpace(os.Getenv("USECT_ZERO_BRAIN_TOKEN"))
-	if constantTimeTokenEqual(key, brainToken) {
-		if !internalBrainScopeAllowed(scope) {
+	// First-party RevelaAI calls authenticate with the single service credential
+	// and declare the exact bounded scope selected by the gateway tool allowlist.
+	configuredGatewayToken := strings.TrimSpace(os.Getenv(gatewayTokenEnv))
+	presentedGatewayToken := strings.TrimSpace(r.Header.Get("X-RevelaAI-Service-Token"))
+	if constantTimeTokenEqual(presentedGatewayToken, configuredGatewayToken) && configuredGatewayToken != "" {
+		requestedScope := strings.TrimSpace(r.Header.Get("X-RevelaAI-Tool-Scope"))
+		if requestedScope != scope || !internalBrainScopeAllowed(scope) {
 			replyJSON(w, http.StatusForbidden, apiError{
-				Status:  "error",
-				Code:    "internal_brain_scope_denied",
-				Message: "The RevelaAI service identity is limited to approved read/proposal scopes.",
+				Status: http.StatusText(http.StatusForbidden),
+				Code: "internal_gateway_scope_denied",
+				Message: "The RevelaAI gateway identity is limited to approved read/proposal scopes.",
 			})
 			return "", false
 		}
-		const actor = "revelaai-brain"
+		const actor = "revelaai-gateway"
 		if !s.allowScopeRate(actor, scope) {
 			w.Header().Set("Retry-After", "60")
 			replyJSON(w, http.StatusTooManyRequests, apiError{
-				Status:  "error",
-				Code:    "scope_rate_limit_exceeded",
-				Message: "The internal brain identity has exceeded the request limit for this scope.",
+				Status: "error",
+				Code: "scope_rate_limit_exceeded",
+				Message: "The RevelaAI gateway identity has exceeded the request limit for this scope.",
 			})
 			return "", false
 		}
 		return actor, true
+	}
+
+	key := strings.TrimSpace(r.Header.Get("X-API-Key"))
+	if key == "" {
+		replyJSON(w, http.StatusUnauthorized, apiError{
+			Status: "error",
+			Code: "api_key_or_scope_required",
+			Message: "An approved developer API key or authenticated RevelaAI gateway scope is required.",
+		})
+		return "", false
 	}
 
 	ok, id := s.Keys.Validate(key, scope)
