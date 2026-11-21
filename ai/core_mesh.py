@@ -192,9 +192,15 @@ def _dashboard_snapshot() -> dict:
     zero_base = _base_url("USECT_ZERO_BASE_URL", "http://127.0.0.1:8780")
     one_base = _base_url("GENESIS_BASE_URL", "")
     mind_base = _base_url("MIND_BASE_URL", "http://127.0.0.1:8782")
-    genesis_headers = _upstream_headers(include_genesis=True)
-    mind_token = core_service_token()
-    mind_headers = {"X-RevelaAI-Service-Token": mind_token} if mind_token else None
+    shared_core_token = core_service_token()
+    internal_headers = (
+        {"X-RevelaAI-Service-Token": shared_core_token}
+        if shared_core_token else None
+    )
+    # Health remains queryable when the shared credential is absent; authenticated
+    # status routes are simply reported unavailable until gateway auth is configured.
+    genesis_headers = internal_headers
+    mind_headers = internal_headers
 
     # All probes are read-only. Mind's proxy is the shared path for detailed
     # Core-One/Core-Zero state where the daemons are deployed separately.
