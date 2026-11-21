@@ -522,10 +522,30 @@ def build_research_plan(
         add(f"{topic} independent analysis {country_label}".strip())
 
     official_queries = []
-    if country == "KE" and is_university:
-        official_queries.extend([f"site:*.ac.ke {topic}", f"site:education.go.ke {topic}"])
-    elif country != "GLOBAL" and is_university:
-        official_queries.append(f'site:*.edu {topic} "{country_label}"')
+    official_domain_pairs = {
+        "KE": ("site:*.ac.ke", "site:education.go.ke"),
+        "TZ": ("site:*.ac.tz", "site:moe.go.tz"),
+        "UG": ("site:*.ac.ug", "site:education.go.ug"),
+        "RW": ("site:*.ac.rw", "site:education.gov.rw"),
+        "ZA": ("site:*.ac.za", "site:education.gov.za"),
+        "NG": ("site:*.edu.ng", "site:education.gov.ng"),
+        "GH": ("site:*.edu.gh", "site:ges.gov.gh"),
+        "GB": ("site:*.ac.uk", "site:gov.uk"),
+        "US": ("site:*.edu", "site:*.gov"),
+        "CA": ("site:*.ca", "site:canada.ca"),
+        "IN": ("site:*.ac.in", "site:education.gov.in"),
+        "AU": ("site:*.edu.au", "site:education.gov.au"),
+        "NZ": ("site:*.ac.nz", "site:education.govt.nz"),
+        "DE": ("site:*.de", "site:*.bund.de"),
+        "FR": ("site:*.fr", "site:*.gouv.fr"),
+        "BR": ("site:*.edu.br", "site:*.gov.br"),
+    }
+    if country != "GLOBAL" and is_university:
+        domains = official_domain_pairs.get(country)
+        if domains:
+            official_queries.extend(f"{domain} {topic}" for domain in domains)
+        else:
+            official_queries.append(f'site:*.edu {topic} "{country_label}"')
     for value in official_queries:
         add(value)
     return {
@@ -918,9 +938,17 @@ def _canonical_url(url: str) -> str:
 def _source_category(source: dict) -> tuple[str, str]:
     host = (urlparse(str(source.get("url") or "")).hostname or "").lower()
     host = host.removeprefix("www.")
-    if host.endswith((".gov", ".gov.uk", ".go.ke", ".gov.au", ".gov.in", ".gov.za", ".go.ug", ".go.tz")):
+    if host.endswith((
+        ".gov", ".gov.uk", ".go.ke", ".gov.au", ".gov.in", ".gov.za",
+        ".go.ug", ".go.tz", ".gov.ng", ".gov.gh", ".gouv.fr", ".gov.br",
+        ".gov.pk", ".gov.bd", ".govt.nz",
+    )):
         return "official_government", "official_government_source"
-    if host.endswith((".edu", ".ac.ke", ".ac.uk", ".edu.au", ".edu.in", ".ac.ug", ".ac.tz")):
+    if host.endswith((
+        ".edu", ".edu.au", ".edu.in", ".edu.ng", ".edu.gh", ".edu.za",
+        ".edu.pk", ".edu.bd", ".edu.br", ".ac.ke", ".ac.uk", ".ac.ug",
+        ".ac.tz", ".ac.rw", ".ac.za", ".ac.in", ".ac.nz", ".ac.au",
+    )):
         return "official_institution", "official_institutional_source"
     if host in {"arxiv.org", "pubmed.ncbi.nlm.nih.gov", "europepmc.org", "openalex.org", "crossref.org", "semanticscholar.org"}:
         return "academic_research", "academic_source"
