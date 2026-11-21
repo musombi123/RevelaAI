@@ -1041,3 +1041,36 @@ def test_kenya_university_strike_plan_reaches_both_official_domains():
     assert plan["query_budget"] >= 9
     assert any("site:*.ac.ke" in query for query in plan["queries"])
     assert any("site:education.go.ke" in query for query in plan["queries"])
+
+
+def test_provider_circuit_breaker_opens_and_resets_after_success(monkeypatch):
+    provider = "test-provider-circuit"
+    research._PROVIDER_STATE.pop(provider, None)
+    monkeypatch.setenv("REVELAAI_PROVIDER_CIRCUIT_FAILURES", "3")
+    monkeypatch.setenv("REVELAAI_PROVIDER_CIRCUIT_COOLDOWN", "60")
+    assert research._provider_circuit_open(provider) is False
+    for _ in range(3):
+        research._record_provider_result(provider, success=False)
+    assert research._provider_circuit_open(provider) is True
+    research._record_provider_result(provider, success=True)
+    assert research._provider_circuit_open(provider) is False
+    research._PROVIDER_STATE.pop(provider, None)
+
+
+def test_structured_date_window_activates_news_and_web_research(monkeypatch):
+    monkeypatch.setattr(research, "_cache_get", lambda *args: None)
+    monkeypatch.setattr(research, "_cache_set", lambda *args: None)
+    calls = []
+    def fake_batch(queries, **kwargs):
+        calls.append(kwargs)
+        return [], [], [{"query": q, "provider": "provider"} for q in queries]
+    monkeypatch.setattr(research, "_run_search_batch", fake_batch)
+    result = research.run_deep_research(
+        "Research consumer price index movement",
+        location={"country": "Kenya", "country_code": "KE", "timezone": "Africa/Nairobi"},
+        time_window="2026-11-10 to 2026-11-15",
+        force_refresh=True,
+    )
+    assert result["realtime"] is True
+    assert any(call["news"] is True for call in calls)
+    assert any(call["news"] is False for call in calls)
