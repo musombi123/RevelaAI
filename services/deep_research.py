@@ -794,7 +794,8 @@ def _regional_rss(query: str, country: str, region: str, limit: int) -> list[dic
     out = []
     seen = set()
     for feed in feeds[:16]:
-        feed_country = str(feed.get("country") or "GLOBAL").upper()
+        raw_feed_country = str(feed.get("country") or "GLOBAL")
+        feed_country = _country_helpers()[0](raw_feed_country) or "GLOBAL"
         if country != "GLOBAL" and feed_country not in {"GLOBAL", country}:
             continue
         feed_url = str(feed.get("url") or "")
