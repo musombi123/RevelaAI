@@ -1241,3 +1241,19 @@ def test_direct_url_retrieval_does_not_claim_publication_freshness(monkeypatch):
     })
     result = scraper.fetch_direct_urls(["https://example.org/page"])
     assert result["sources"][0]["freshness"] == "not_date_verified"
+
+
+def test_swahili_university_strike_query_expands_to_english_and_swahili_variants():
+    question = "Tafiti mgomo wa wafanyakazi wa vyuo vikuu Mombasa katika saa 24 zilizopita"
+    location = research.resolve_research_location(question)
+    assert location["country"] == "KE"
+    assert location["city"] == "Mombasa"
+    plan = research.build_research_plan(
+        question,
+        location,
+        research.parse_time_window("past 24 hours"),
+    )
+    assert "university" in plan["topic"].casefold()
+    assert "strike" in plan["topic"].casefold()
+    assert any("lecturers" in query and "union" in query for query in plan["queries"])
+    assert any("mgomo" in query for query in plan["queries"])
