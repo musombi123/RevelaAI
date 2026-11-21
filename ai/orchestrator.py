@@ -960,6 +960,10 @@ class Orchestrator:
         message: str,
         domain: str = "general",
         limit: int = 5,
+        *,
+        research_location: dict | str | None = None,
+        research_timezone: str = "",
+        time_window: str | None = None,
     ) -> dict:
         """
         Retrieve external evidence.
@@ -1096,6 +1100,9 @@ class Orchestrator:
                 limit=safe_limit,
                 realtime=realtime,
                 force_refresh=realtime,
+                location=research_location,
+                timezone_name=research_timezone,
+                time_window=time_window,
             )
 
             if not isinstance(result, dict):
@@ -1158,7 +1165,7 @@ class Orchestrator:
                     query,
                 ),
                 "sources": sources,
-                "source_count": len(sources),
+                "source_count": result.get("source_count", len(sources)),
                 "realtime": result.get(
                     "realtime",
                     realtime,
@@ -1173,6 +1180,23 @@ class Orchestrator:
                 "provider": result.get(
                     "provider"
                 ),
+                "research_executed": result.get("research_executed", False),
+                "research_complete": result.get("research_complete", False),
+                "topic": result.get("topic"),
+                "research_plan": result.get("research_plan"),
+                "queries_executed": result.get("queries_executed", []),
+                "providers_used": result.get("providers_used", []),
+                "provider_count": result.get("provider_count", 0),
+                "provider_failures": result.get("provider_failures", []),
+                "location": result.get("location"),
+                "time_window": result.get("time_window"),
+                "progress": result.get("progress", []),
+                "inspected_source_count": result.get("inspected_source_count", 0),
+                "independent_domain_count": result.get("independent_domain_count", 0),
+                "excluded_sources": result.get("excluded_sources", []),
+                "limitations": result.get("limitations", []),
+                "errors": result.get("errors", []),
+                "duration_ms": result.get("duration_ms"),
                 "error": result.get(
                     "error"
                 ),
@@ -1791,6 +1815,22 @@ class Orchestrator:
                     "Do not treat stale cached information as "
                     "current unless its freshness is known."
                 ),
+                (
+                    "For strict time windows, use only sources whose original "
+                    "publication date or meaningful update date falls inside the window."
+                ),
+                (
+                    "A retrieval timestamp never proves publication freshness. "
+                    "Distinguish published, updated and retrieved timestamps."
+                ),
+                (
+                    "Do not call a research operation successful when providers "
+                    "failed, no source was inspected, or the evidence set is empty."
+                ),
+                (
+                    "Treat publisher and provider labels as provenance, not as "
+                    "a guarantee that a source is authoritative or correct."
+                ),
             ],
         }
 
@@ -1894,6 +1934,8 @@ class Orchestrator:
         image_description: str | None = None,
         country: str = "KE",
         language: str = "",
+        research_location: dict | str | None = None,
+        research_timezone: str = "",
     ) -> dict:
         """
         Execute the complete orchestration pipeline.
@@ -2136,6 +2178,10 @@ class Orchestrator:
             "retrieved_at": None,
             "provider": None,
             "error": None,
+            "research_executed": False,
+            "progress": [],
+            "location": None,
+            "queries_executed": [],
         }
 
         if online_required:
@@ -2143,7 +2189,9 @@ class Orchestrator:
                 self.gather_online_data(
                     message=normalized_message,
                     domain=primary_domain,
-                    limit=5,
+                    limit=8,
+                    research_location=research_location,
+                    research_timezone=research_timezone,
                 )
             )
 
@@ -2328,6 +2376,20 @@ class Orchestrator:
                 "provider": online_data.get(
                     "provider"
                 ),
+                "research_executed": online_data.get("research_executed", False),
+                "research_complete": online_data.get("research_complete", False),
+                "research_plan": online_data.get("research_plan"),
+                "queries_executed": online_data.get("queries_executed", []),
+                "providers_used": online_data.get("providers_used", []),
+                "provider_count": online_data.get("provider_count", 0),
+                "provider_failures": online_data.get("provider_failures", []),
+                "location": online_data.get("location"),
+                "time_window": online_data.get("time_window"),
+                "progress": online_data.get("progress", []),
+                "inspected_source_count": online_data.get("inspected_source_count", 0),
+                "independent_domain_count": online_data.get("independent_domain_count", 0),
+                "excluded_sources": online_data.get("excluded_sources", []),
+                "limitations": online_data.get("limitations", []),
                 "error": online_data.get(
                     "error"
                 ),

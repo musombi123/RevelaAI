@@ -41,7 +41,11 @@ from services.expert_medicine import analyze_medical_query
 from services.image_service import generate_image_asset, parse_image_options
 from fastapi_routes.chat import _load_personalization_context, _persist_turn
 from services.conversation_store import MAX_HISTORY, get_session, resolve_conversation_context, save_session
-from services.user_preferences import build_user_preferences_context, is_user_memory_enabled
+from services.user_preferences import (
+    build_user_preferences_context,
+    get_user_research_location,
+    is_user_memory_enabled,
+)
 from services.runtime_config import (
     IMAGE_DIR, MAX_CONTENT_LENGTH, REVELAAI_BUILD_ID, REVELAAI_IMAGE_ENGINE_VERSION, cleanup_generated_files,
     get_active_text_provider,
@@ -141,6 +145,74 @@ def _session_id(
     if subject:
         session_id = f"{subject}:{session_id}"[:128]
     return session_id
+
+
+def _research_location_for_request(
+    payload: Mapping[str, Any],
+    user_id: str | None,
+    headers: Mapping[str, str],
+) -> tuple[dict[str, Any] | None, str]:
+    """Choose explicit request location first, then a saved user preference.
+
+    No location is inferred from the API server's address or network.
+    """
+    request_location = (
+        payload.get("researchLocation")
+        or payload.get("research_location")
+        or payload.get("locationContext")
+        or payload.get("location_context")
+    )
+    if not isinstance(request_location, (dict, str)):
+        request_location = None
+    saved_location = None
+    if request_location is None and user_id:
+        try:
+            saved_location = get_user_research_location(user_id)
+        except Exception:
+            saved_location = None
+    selected = request_location if request_location is not None else saved_location
+
+    # Support explicit geographic selectors used by clients which submit the
+    # location fields separately. These values are user-provided, not IP-derived.
+    if selected is None and any(payload.get(key) for key in ("city", "region", "county", "country", "countryCode", "country_code")):
+        selected = {
+            "city": payload.get("city"),
+            "region": payload.get("region"),
+            "county": payload.get("county"),
+            "country": payload.get("country"),
+            "country_code": payload.get("countryCode") or payload.get("country_code"),
+            "timezone": payload.get("timezone"),
+            "source": "request_selection",
+            "confidence": "high",
+        }
+
+    if isinstance(selected, str):
+        selected = {"label": selected[:240], "source": "request_selection", "confidence": "high"}
+    if not isinstance(selected, dict):
+        selected = None
+    elif selected is not None:
+        allowed = {
+            "label", "city", "locality", "region", "county", "state", "province",
+            "country", "country_code", "timezone", "source", "confidence",
+            "permission_granted", "latitude", "longitude", "accuracy_m",
+        }
+        selected = {key: value for key, value in selected.items() if key in allowed}
+        if not (
+            selected.get("permission_granted") is True
+            and selected.get("source") == "browser_permission"
+        ):
+            selected.pop("latitude", None)
+            selected.pop("longitude", None)
+            selected.pop("accuracy_m", None)
+            selected["permission_granted"] = False
+
+    timezone_name = str(
+        (selected or {}).get("timezone")
+        or payload.get("timezone")
+        or next((value for key, value in headers.items() if str(key).casefold() == "x-timezone"), "")
+        or ""
+    ).strip()[:80]
+    return selected, timezone_name
 
 
 def _safe_tool_metadata(ai_result: dict[str, Any]) -> dict[str, Any] | None:
@@ -316,6 +388,7 @@ def _ai_sync(
             return auth_error
         settings_user_id = user_id
 
+    research_location, research_timezone = _research_location_for_request(payload, user_id, headers)
     session_id = _session_id(headers, cookies, user_id, payload)
     session = get_session(session_id)
 
@@ -508,6 +581,8 @@ def _ai_sync(
                 user_id=user_id,
                 country=str(brain_payload.get("country") or "KE"),
                 language=str(brain_payload.get("language") or ""),
+                research_location=research_location,
+                research_timezone=research_timezone,
                 allow_genesis_tools=allow_genesis_tools,
                 allow_automation_tools=allow_automation_tools,
                 authorization=authorization,

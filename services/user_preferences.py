@@ -66,3 +66,49 @@ def is_user_memory_enabled(user_id: str | None) -> bool:
         # A preferences-store outage must not silently enable persistent memory.
         LOG.warning("Memory preference unavailable; persistence disabled for this turn", exc_info=True)
         return False
+
+
+
+def get_user_research_location(user_id: str | None) -> dict[str, Any] | None:
+    """Return an explicitly saved research location, never IP-derived location.
+
+    Coordinates are returned only when the saved preference records a location
+    permission grant. Callers may override this with a location selected for
+    the current request.
+    """
+    if not user_id:
+        return None
+    try:
+        with SessionLocal() as session:
+            record = session.get(UserPreferenceRecord, str(user_id))
+            settings = record.settings_json if record and isinstance(record.settings_json, dict) else {}
+    except Exception:
+        LOG.info("Saved research location unavailable; using no implicit location")
+        return None
+
+    language_region = settings.get("language_region") if isinstance(settings.get("language_region"), dict) else {}
+    candidates = (
+        language_region.get("research_location"),
+        language_region.get("location"),
+        settings.get("research_location"),
+    )
+    saved = next((value for value in candidates if isinstance(value, dict)), None)
+    if not saved:
+        return None
+
+    allowed = (
+        "label", "city", "locality", "region", "county", "state", "province",
+        "country", "country_code", "timezone", "source", "confidence",
+        "permission_granted", "latitude", "longitude", "accuracy_m",
+    )
+    result = {key: saved.get(key) for key in allowed if saved.get(key) not in (None, "")}
+    if not any(result.get(key) for key in ("city", "locality", "region", "county", "state", "country", "country_code")):
+        return None
+    result["source"] = str(result.get("source") or "saved_preference")[:40]
+    result["confidence"] = str(result.get("confidence") or "high")[:20]
+    if result.get("permission_granted") is not True or result.get("source") != "browser_permission":
+        result.pop("latitude", None)
+        result.pop("longitude", None)
+        result.pop("accuracy_m", None)
+        result["permission_granted"] = False
+    return result

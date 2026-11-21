@@ -236,3 +236,75 @@ The Field Kit does not change source evidence, execute inspected files, perform 
 ## Production workspace tools and local project agent
 
 See [RevelaAI tool runtime and local workspace](docs/REVELAAI_TOOL_RUNTIME_AND_LOCAL_WORKSPACE.md) for native Gemini function routing, filesystem-backed exports, signed web previews, Flux image generation, local folder indexing, restricted terminal commands, and the persistent-disk configuration required for durable Render artifacts.
+---
+
+## Geographically aware deep web research
+
+The main /api/ai and /api/chat conversation paths share services/deep_research.py and the existing services/scraper.py extraction service. Gemini's revelaai_research function uses this same runtime; it no longer treats the Sci-Core academic-paper lookup as a substitute for current web research.
+
+### Search providers
+
+Configure any combination of the following server-side provider credentials. Provider calls run concurrently with bounded timeouts; a provider outage is recorded and does not stop the other configured providers.
+
+- SERPAPI_API_KEY (or SERPAPI_KEY) — Google web and Google News search.
+- BRAVE_SEARCH_API_KEY (or BRAVE_API_KEY) — Brave web and news search.
+- BING_SEARCH_API_ENDPOINT plus BING_SEARCH_GATEWAY_KEY — optional deployment-managed Bing-compatible proxy using the adapter's documented JSON response shape. The retired classic Bing Search REST endpoints are not called directly. Microsoft's supported Grounding with Bing Search product requires Azure AI Agents integration; this repository does not claim that integration is present.
+- GOOGLE_CSE_API_KEY plus GOOGLE_CSE_CX — legacy Google Custom Search JSON API for existing customers only; Google has closed it to new customers and announced transition by January 1, 2027. Plan a supported replacement before then.
+- SEARXNG_BASE_URL — optional self-hosted SearXNG endpoint.
+- GDELT, Google News RSS and configured regional/global RSS feeds provide additional public discovery paths and do not require a search API key.
+- DuckDuckGo is retained as a limited fallback; it is not treated as the sole production search source.
+
+Secrets must be configured in the backend deployment environment, never in browser code. render.yaml declares optional Render environment slots; adding a slot does not mean a provider credential has been supplied or verified. Brave Search is the recommended actively supported keyed search provider in this setup. Check each vendor's current API lifecycle and account eligibility before provisioning.
+
+### Location and timezone
+
+A request may include researchLocation (or research_location) with city, region, county, country, country_code, timezone, source and confidence. An explicit place or country in the user's question takes precedence over this selected/saved location. A saved user preference may be read from settings_json.language_region.research_location (with location accepted as a legacy preference key).
+
+For browser geolocation, send coordinates only after the user has granted browser permission, with both permission_granted: true and source: browser_permission. The API does not infer user location from the server IP. A request such as “near me” with no explicit or saved location returns location_required without claiming that a search ran.
+
+REVELAAI_DEFAULT_COUNTRY is an optional deployment-wide default. Leave it unset unless the deployment intentionally wants a default country; it does not provide a city-level location. timezone may be sent in the location object or as the X-Timezone request header. The engine validates IANA timezone names and normalizes evidence timestamps to UTC.
+
+### Freshness, extraction and evidence
+
+The engine decomposes broad questions into several distinct queries; concurrently executes configured providers; normalizes and de-duplicates results; expands the search when initial relevance/date/domain coverage is weak; and inspects up to the configured number of original pages through the existing scraper.
+
+A requested window such as “past 24 hours” is evaluated against publication timestamps and meaningful page-update timestamps, not retrieval time. Sources with missing, malformed, future or out-of-window dates are excluded from strict-window evidence. An old article may be retained only when a separately extracted meaningful update date falls within the requested window; the original publication date remains present. Search snippets are identified as uninspected evidence and are not described as page verification.
+
+Fetched public pages are subject to URL/DNS and redirect checks, private-network blocking, MIME and response-size limits, timeouts, robots.txt policy checks, and bounded concurrency. Browser-rendered extraction is optional: enable REVELAAI_PLAYWRIGHT_ENABLED=true only after installing Playwright and its Chromium runtime in the deployment image. It is off by default on the standard Render Python service.
+
+### Research controls
+
+render.yaml documents the following bounded settings:
+
+- REVELAAI_DEEP_RESEARCH_ENABLED=true
+- REVELAAI_RESEARCH_PROVIDER_TIMEOUT=12
+- REVELAAI_RESEARCH_MAX_QUERIES=9 and REVELAAI_RESEARCH_MAX_DEEP_QUERIES=10
+- REVELAAI_PROVIDER_CIRCUIT_FAILURES=4 and REVELAAI_PROVIDER_CIRCUIT_COOLDOWN=60 seconds; REVELAAI_PROVIDER_MIN_INTERVAL=0.25 seconds between calls to the same provider
+- REVELAAI_RESEARCH_CONCURRENCY=6
+- REVELAAI_DEEP_RESEARCH_ENRICH_LIMIT=8
+- REVELAAI_DEEP_RESEARCH_MAX_SOURCES=18
+- REVELAAI_WEB_MAX_BYTES=2097152
+- REVELAAI_WEB_REALTIME_TTL=60 and REVELAAI_WEB_CACHE_TTL=900
+- REVELAAI_WEB_MAX_REDIRECTS=4 and REVELAAI_ROBOTS_CACHE_TTL=21600 (optional overrides)
+
+REVELAAI_WEB_USER_AGENT can override the crawler identification string. Realtime requests have a short cache lifetime and may bypass cache with force_refresh; date-window and geographic dimensions are part of the research cache key.
+
+### API response metadata
+
+The successful /api/ai response exposes the research result under meta.online and its source records under the response sources array. Key fields include:
+
+- research_executed, research_complete, status, location, and time_window.
+- research_plan, queries_executed, providers_used, provider_failures, and provider_count.
+- progress with backend stages such as query planning, news/web search, research expansion, original-page inspection, evidence triage and report preparation.
+- source_count, inspected_source_count, independent_domain_count, excluded_sources, and limitations.
+- Per-source canonical URL, publisher, publication/update/retrieval timestamps, source class, geographical relevance, extraction status and verification status.
+
+The progress array is a record of actual backend stages returned with the completed response; it is not a live token-by-token or server-sent-event stream. sufficient_source_coverage means the engine found relevant dated sources across multiple domains and inspected at least one page. It is not a claim that every individual assertion has been independently proven. Claim-level synthesis must cite the evidence, preserve disagreements and distinguish official statements from independent reports. When no sufficient evidence is found, status remains no_evidence or partial_evidence, with provider attempts and limitations retained.
+
+### Verification
+
+Run the new deterministic regression suite with:
+
+python -m pytest -q tests/test_deep_research.py
+
+The suite covers explicit-location precedence, missing “near me” location, coordinate permission, timezone validation, publication-date parsing, 24-hour filtering, university strike query expansion, article metadata extraction, SSRF/redirect safeguards, JavaScript fallback opt-in, adaptive search after historical-only results, honest empty-result reporting, and Gemini research-tool routing. It uses mocked provider responses and does not require paid search-provider credentials.
