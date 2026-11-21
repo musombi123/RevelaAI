@@ -10,72 +10,51 @@ from services.usect_zero_client import CoreReply
 class USECTZeroCredentialTests(unittest.TestCase):
     @patch("ai.usect_zero_tools.is_enabled", return_value=True)
     @patch("ai.usect_zero_tools.request_core")
-    def test_render_blueprint_api_key_name_is_supported(self, request_core, _enabled):
+    def test_first_party_tools_use_the_shared_gateway_credential_and_bounded_scope(self, request_core, _enabled):
         request_core.return_value = CoreReply(
             status_code=200,
             payload={"status": "ok", "write_ready": True},
         )
         with patch.dict(
             os.environ,
-            {"USECT_ZERO_BRAIN_API_KEY": "test-scoped-key"},
+            {"REVELAAI_CORE_SERVICE_TOKEN": "revelaai-shared-service-test-key"},
             clear=True,
         ):
             result = zero_tools.execute_tool("diagnostics", {})
 
         self.assertEqual(result["status"], "success")
-        self.assertEqual(request_core.call_args.kwargs["api_key"], "test-scoped-key")
+        self.assertEqual(request_core.call_args.kwargs["gateway_scope"], "scan:read")
+        self.assertIsNone(request_core.call_args.kwargs["api_key"])
         self.assertFalse(request_core.call_args.kwargs["admin"])
 
     @patch("ai.usect_zero_tools.is_enabled", return_value=True)
     @patch("ai.usect_zero_tools.request_core")
-    def test_legacy_brain_token_alias_remains_supported(self, request_core, _enabled):
-        request_core.return_value = CoreReply(
-            status_code=200,
-            payload={"status": "ok"},
-        )
-        with patch.dict(
-            os.environ,
-            {"USECT_ZERO_BRAIN_TOKEN": "legacy-scoped-key"},
-            clear=True,
-        ):
-            result = zero_tools.execute_tool("diagnostics", {})
-
-        self.assertEqual(result["status"], "success")
-        self.assertEqual(request_core.call_args.kwargs["api_key"], "legacy-scoped-key")
-        self.assertFalse(request_core.call_args.kwargs["admin"])
-
-    @patch("ai.usect_zero_tools.is_enabled", return_value=True)
-    @patch("ai.usect_zero_tools.request_core")
-    def test_missing_scoped_key_fails_closed(self, request_core, _enabled):
+    def test_missing_shared_gateway_credential_fails_closed(self, request_core, _enabled):
         with patch.dict(os.environ, {}, clear=True):
             result = zero_tools.execute_tool("diagnostics", {})
 
         self.assertEqual(result["status"], "unavailable")
         self.assertFalse(result["executed"])
-        self.assertEqual(result["error_code"], "usect_zero_brain_token_missing")
+        self.assertEqual(result["error_code"], "revelaai_core_service_token_missing")
         request_core.assert_not_called()
-
 
     @patch("ai.usect_zero_tools.is_enabled", return_value=True)
     @patch("ai.usect_zero_tools.request_core")
-    def test_canonical_brain_token_takes_precedence_over_legacy_alias(self, request_core, _enabled):
+    def test_scope_is_selected_from_the_fixed_catalogue_not_user_input(self, request_core, _enabled):
         request_core.return_value = CoreReply(
             status_code=200,
             payload={"status": "ok"},
         )
         with patch.dict(
             os.environ,
-            {
-                "USECT_ZERO_BRAIN_TOKEN": "canonical-core-linked-token",
-                "USECT_ZERO_BRAIN_API_KEY": "stale-legacy-token",
-            },
+            {"REVELAAI_CORE_SERVICE_TOKEN": "revelaai-shared-service-test-key"},
             clear=True,
         ):
-            result = zero_tools.execute_tool("diagnostics", {})
+            result = zero_tools.execute_tool("assemble", {"target": "esp32-sensor"})
 
         self.assertEqual(result["status"], "success")
-        self.assertEqual(request_core.call_args.kwargs["api_key"], "canonical-core-linked-token")
-        self.assertFalse(request_core.call_args.kwargs["admin"])
+        self.assertEqual(request_core.call_args.kwargs["gateway_scope"], "assemble:propose")
+        self.assertNotIn("admin", request_core.call_args.kwargs)
 
 
 if __name__ == "__main__":
