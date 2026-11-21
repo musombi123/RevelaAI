@@ -655,7 +655,16 @@ def test_brave_news_adapter_reads_dedicated_news_result_payload(monkeypatch):
     results = research._brave("university staff strike", "KE", True, 5, "pd")
     assert len(results) == 1
     assert results[0]["provider"] == "brave_news"
-    assert results[0]["published_at"] == "2026-11-21T08:00:00Z"
+    assert results[0]["published_at"] is None
+    assert results[0]["updated_at"] is None
+    assert results[0]["provider_page_age"] == "2026-11-21T08:00:00Z"
+    status, keep = research._window_status(
+        results[0],
+        research.parse_time_window("past 24 hours"),
+        research._now(),
+    )
+    assert status == "date_unknown_excluded"
+    assert keep is False
     assert results[0]["source"] == "news.example.org"
 
 
@@ -826,3 +835,56 @@ def test_geographic_query_expansion_uses_country_names_not_iso_only():
     )
     assert any("Kenya" in query for query in plan["queries"])
     assert any("KE" not in query for query in plan["queries"] if "union" in query or "Ministry" in query)
+
+
+def test_rss_updated_timestamp_does_not_become_original_publication_date(monkeypatch):
+    response = Mock()
+    response.content = b"<rss/>"
+    feed = Mock()
+    feed.entries = [{
+        "title": "University strike update",
+        "link": "https://news.example.org/strike",
+        "summary": "Union announcement",
+        "updated": "2026-11-21T08:00:00Z",
+        "source": {"title": "Example News"},
+    }]
+    monkeypatch.setattr(research, "_request", lambda *args, **kwargs: response)
+    monkeypatch.setattr(research.feedparser, "parse", lambda _content: feed)
+    result = research._google_news_rss("university strike", "KE", "en", 5)
+    assert result[0]["published_at"] is None
+    assert result[0]["updated_at"] == "2026-11-21T08:00:00Z"
+    status, keep = research._window_status(
+        result[0],
+        research.parse_time_window("past 24 hours"),
+        research._now(),
+    )
+    assert status == "updated_within_window"
+    assert keep is True
+
+
+def test_brave_page_age_becomes_usable_only_after_original_page_inspection():
+    source = {
+        "published_at": None,
+        "updated_at": None,
+        "provider_page_age": "2026-11-21T08:00:00Z",
+    }
+    status, keep = research._window_status(
+        source,
+        research.parse_time_window("past 24 hours"),
+        research._now(),
+    )
+    assert status == "date_unknown_excluded"
+    assert keep is False
+
+    inspected = {
+        **source,
+        "published_at": "2026-11-21T08:00:00Z",
+        "updated_at": None,
+    }
+    status, keep = research._window_status(
+        inspected,
+        research.parse_time_window("past 24 hours"),
+        research._now(),
+    )
+    assert status == "within_requested_window"
+    assert keep is True
