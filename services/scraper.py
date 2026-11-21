@@ -429,6 +429,9 @@ def fetch(
 
     if not target:
         return ""
+    if not _robots_allowed(target):
+        LOGGER.info("Live fetch skipped by robots policy | host=%s", urlparse(target).hostname)
+        return ""
 
     try:
         response = _safe_public_fetch(
@@ -1021,6 +1024,17 @@ def fetch_url_source(
             },
         }
 
+    if not _robots_allowed(target):
+        return {
+            "url": target,
+            "retrieved": False,
+            "provider": "direct_url",
+            "error": {
+                "code": "robots_disallowed",
+                "message": "The target site's robots.txt does not permit retrieval.",
+            },
+        }
+
     try:
 
         response = _safe_public_fetch(
@@ -1118,9 +1132,11 @@ def fetch_direct_urls(
             False,
         ):
 
+            # Retrieval time is provenance only; it is not publication
+            # freshness or proof that the page describes a current event.
             result[
                 "freshness"
-            ] = "live"
+            ] = "not_date_verified"
 
             sources.append(
                 result
@@ -1309,6 +1325,23 @@ def extract_page(
     )
     author = meta_value(("name", "author"), ("property", "article:author"), ("name", "byl"))
     publisher = meta_value(("property", "og:site_name"), ("name", "publisher"))
+    if not published_at:
+        date_tag = (
+            soup.find(attrs={"itemprop": re.compile(r"^datePublished$", re.I)})
+            or soup.find("time", attrs={"datetime": True})
+        )
+        if date_tag:
+            published_at = clean_text(
+                date_tag.get("content") or date_tag.get("datetime")
+                or date_tag.get_text(" ", strip=True)
+            )
+    if not updated_at:
+        modified_tag = soup.find(attrs={"itemprop": re.compile(r"^dateModified$", re.I)})
+        if modified_tag:
+            updated_at = clean_text(
+                modified_tag.get("content") or modified_tag.get("datetime")
+                or modified_tag.get_text(" ", strip=True)
+            )
 
     jsonld: list[dict[str, Any]] = []
     for script in soup.find_all("script", attrs={"type": re.compile(r"application/ld\+json", re.I)}):
