@@ -600,14 +600,29 @@ def _google_cse(query: str, country: str, news: bool, limit: int, freshness: str
             out.append(out_item)
     return out
 
-def _gdelt(query: str, country: str, freshness: str, limit: int) -> list[dict]:
-    if not freshness:
+def _gdelt(
+    query: str,
+    country: str,
+    freshness: str,
+    limit: int,
+    time_window: dict[str, Any] | None = None,
+) -> list[dict]:
+    params = {
+        "query": query,
+        "mode": "ArtList",
+        "format": "json",
+        "maxrecords": min(limit, 50),
+        "sort": "DateDesc",
+    }
+    custom_range = bool(time_window and "_to_" in str(time_window.get("label") or ""))
+    if custom_range:
+        params["startdatetime"] = time_window["start"].strftime("%Y%m%d%H%M%S")
+        params["enddatetime"] = time_window["end"].strftime("%Y%m%d%H%M%S")
+    elif freshness:
+        params["timespan"] = "1d" if freshness == "pd" else "7d" if freshness == "pw" else "30d"
+    else:
         return []
-    timespan = "1d" if freshness == "pd" else "7d" if freshness == "pw" else "30d"
-    data = _request("https://api.gdeltproject.org/api/v2/doc/doc", params={
-        "query": query, "mode": "ArtList", "format": "json", "maxrecords": min(limit, 50),
-        "sort": "DateDesc", "timespan": timespan,
-    }).json()
+    data = _request("https://api.gdeltproject.org/api/v2/doc/doc", params=params).json()
     out = []
     for item in data.get("articles", []) if isinstance(data.get("articles"), list) else []:
         if not isinstance(item, dict):
@@ -686,17 +701,34 @@ def _duckduckgo(query: str, limit: int) -> list[dict]:
         return []
     return [_source("", url, "", "duckduckgo", urlparse(url).hostname, country="GLOBAL") for url in urls[:limit] if url]
 
-def _provider_functions(query: str, country: str, region: str, news: bool, freshness: str, lang: str, limit: int):
+def _provider_functions(
+    query: str,
+    country: str,
+    region: str,
+    news: bool,
+    freshness: str,
+    lang: str,
+    limit: int,
+    time_window: dict[str, Any] | None = None,
+):
+    search_query = query
+    if time_window and "_to_" in str(time_window.get("label") or ""):
+        try:
+            start_text, end_text = str(time_window["label"]).split("_to_", 1)
+            end_before = (datetime.strptime(end_text, "%Y-%m-%d") + timedelta(days=1)).date()
+            search_query = f"{query} after:{start_text} before:{end_before.isoformat()}"
+        except (TypeError, ValueError):
+            search_query = query
     providers = [
-        ("serpapi", lambda: _serpapi(query, country, news, limit)),
-        ("brave", lambda: _brave(query, country, news, limit, freshness)),
-        ("bing", lambda: _bing(query, country, news, limit, freshness)),
-        ("google_cse", lambda: _google_cse(query, country, news, limit, freshness)),
-        ("gdelt", lambda: _gdelt(query, country, freshness, limit) if news else []),
-        ("google_news_rss", lambda: _google_news_rss(query, country, lang, limit) if news else []),
+        ("serpapi", lambda: _serpapi(search_query, country, news, limit)),
+        ("brave", lambda: _brave(search_query, country, news, limit, freshness)),
+        ("bing", lambda: _bing(search_query, country, news, limit, freshness)),
+        ("google_cse", lambda: _google_cse(search_query, country, news, limit, freshness)),
+        ("gdelt", lambda: _gdelt(query, country, freshness, limit, time_window) if news else []),
+        ("google_news_rss", lambda: _google_news_rss(search_query, country, lang, limit) if news else []),
         ("regional_rss", lambda: _regional_rss(query, country, region, limit) if news else []),
-        ("searxng", lambda: _searxng(query, lang, limit)),
-        ("duckduckgo", lambda: _duckduckgo(query, limit)),
+        ("searxng", lambda: _searxng(search_query, lang, limit)),
+        ("duckduckgo", lambda: _duckduckgo(search_query, limit)),
     ]
     available = []
     for name, fn in providers:
@@ -865,13 +897,22 @@ def _cache_set(key: str, payload: dict) -> None:
     except Exception:
         LOG.debug("Research cache write failed", exc_info=True)
 
-def _run_search_batch(queries: list[str], *, location: dict, news: bool, freshness: str, lang: str, limit: int) -> tuple[list[dict], list[dict], list[dict]]:
+def _run_search_batch(
+    queries: list[str],
+    *,
+    location: dict,
+    news: bool,
+    freshness: str,
+    lang: str,
+    limit: int,
+    time_window: dict[str, Any] | None = None,
+) -> tuple[list[dict], list[dict], list[dict]]:
     tasks = []
     available_names = set()
     for query in queries:
         for name, fn in _provider_functions(query, str(location.get("country") or "GLOBAL"),
                                            str(location.get("region_pack") or "global"),
-                                           news, freshness, lang, limit):
+                                           news, freshness, lang, limit, time_window):
             available_names.add(name)
             tasks.append((query, name, fn))
     raw, errors = [], []
