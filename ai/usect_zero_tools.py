@@ -40,7 +40,7 @@ _ACTIVITY_SUMMARY_FIELDS = (
 )
 
 # Public, model-readable tool contract. The runtime dispatcher below retains
-# strict allowlisted routes and never exposes the admin token to the model.
+# strict allowlisted routes and never exposes the gateway credential to the model.
 TOOL_CATALOG: tuple[dict[str, Any], ...] = (
     {
         "name": "usect_zero_scan_repository",
@@ -390,7 +390,7 @@ def _record_activity(outcome: dict[str, Any]) -> None:
 
 
 def execute_tool(operation: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Invoke one known tool using its dedicated scoped brain key, never admin credentials."""
+    """Invoke one known tool using the shared gateway credential and a bounded tool scope."""
     spec = _CATALOG_BY_OPERATION.get(str(operation or ""))
     if spec is None:
         return {
@@ -481,7 +481,7 @@ def execute_tool(operation: str, arguments: dict[str, Any] | None = None) -> dic
         })
         if reply.status_code in {401, 403}:
             result["error_code"] = "usect_zero_scope_denied"
-            result["message"] = "The configured brain key is missing the required scope or is invalid."
+            result["message"] = "The RevelaAI gateway credential or declared tool scope was rejected."
         elif reply.status_code in {409, 422}:
             result["error_code"] = "usect_zero_operation_blocked"
             result["message"] = "The core rejected this operation; inspect the returned result before deciding the next step."
