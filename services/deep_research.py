@@ -972,7 +972,10 @@ def run_deep_research(
         pass
     query_budget = MAX_DEEP_QUERIES if deep_mode else MAX_QUERIES
     enrich_budget = min(MAX_ENRICH + (4 if deep_mode else 0), 12)
-    is_current = bool(realtime if realtime is not None else scraper.is_realtime_query(question) or window)
+    # A supplied time window is current research context even when the
+    # original natural-language question does not itself contain a freshness
+    # phrase (the window may have come from a structured API field).
+    is_current = bool(window or (realtime if realtime is not None else scraper.is_realtime_query(question)))
     is_news = bool(re.search(r"\b(news|strike|industrial action|breaking|protest|election|outage|accident|announcement|statement|happening)\b", question, re.I))
     if window and "_to_" in str(window.get("label") or ""):
         # Custom historical ranges use exact date operators instead of a
@@ -1069,6 +1072,17 @@ def run_deep_research(
     # Search results are normalized then passed through the existing scraper's
     # HTML extraction service. Never treat provider snippets as full inspection.
     seen = _dedupe(all_raw)
+    # Provider tasks complete concurrently, so their completion order is not
+    # a relevance ranking. Inspect the strongest geo/topic/authority matches
+    # first instead of whichever HTTP request happened to finish earliest.
+    seen.sort(
+        key=lambda item: (
+            _relevance(item, plan["topic"]) * 0.55
+            + _geo_relevance(item, resolved) * 0.25
+            + _source_authority_hint(_source_category(item)[0]) * 0.20
+        ),
+        reverse=True,
+    )
     enriched = []
     with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, max(1, min(MAX_ENRICH, len(seen))))) as pool:
         futures = {pool.submit(scraper._enrich, item): item for item in seen[:enrich_budget]}
