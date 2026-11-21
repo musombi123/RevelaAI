@@ -293,7 +293,7 @@ def test_deep_research_expands_after_historical_results_and_inspects_sources(mon
         location=_location(),
         force_refresh=True,
     )
-    assert len(calls) == 2
+    assert len(calls) >= 4  # news + web discovery, then an adaptive second pass
     assert result["research_executed"] is True
     assert result["source_count"] == 2
     assert result["inspected_source_count"] == 2
@@ -365,3 +365,189 @@ def test_gemini_research_tool_calls_the_same_production_scraper(monkeypatch):
     assert received["location"] == location
     assert received["timezone_name"] == "Africa/Nairobi"
     assert received["limit"] == 10
+
+
+def test_duplicate_articles_are_removed_by_canonical_url_and_title():
+    duplicates = [
+        {
+            "title": "University staff strike latest",
+            "url": "https://www.example.org/news/strike?utm_source=feed",
+            "snippet": "University staff are on strike",
+        },
+        {
+            "title": "University staff strike latest",
+            "url": "https://example.org/news/strike",
+            "snippet": "University staff are on strike",
+        },
+    ]
+    unique = research._dedupe(duplicates)
+    assert len(unique) == 1
+    assert unique[0]["canonical_url"] == "https://example.org/news/strike"
+
+
+def test_search_executes_multiple_providers_and_survives_a_provider_timeout(monkeypatch):
+    import requests
+
+    def success():
+        return [{
+            "title": "University staff strike update",
+            "url": "https://news.example.org/strike",
+            "snippet": "University strike",
+        }]
+
+    def fail():
+        raise requests.Timeout("provider timeout")
+
+    monkeypatch.setattr(
+        research,
+        "_provider_functions",
+        lambda *args, **kwargs: [("provider_a", success), ("provider_b", fail)],
+    )
+    sources, errors, attempted = research._run_search_batch(
+        ["university staff strike"],
+        location={"country": "KE", "region_pack": "ke"},
+        news=True,
+        freshness="pd",
+        lang="en",
+        limit=5,
+    )
+    assert len(attempted) == 2
+    assert len(sources) == 1
+    assert errors == [{
+        "provider": "provider_b",
+        "query": "university staff strike",
+        "code": "provider_timeout",
+    }]
+
+
+def test_provider_rate_limit_is_reported_without_aborting_search(monkeypatch):
+    import requests
+
+    response = Mock(status_code=429)
+    def rate_limited():
+        raise requests.HTTPError("rate limited", response=response)
+
+    monkeypatch.setattr(
+        research,
+        "_provider_functions",
+        lambda *args, **kwargs: [("rate_limited_provider", rate_limited)],
+    )
+    sources, errors, attempted = research._run_search_batch(
+        ["university staff strike"],
+        location={"country": "KE", "region_pack": "ke"},
+        news=True,
+        freshness="pd",
+        lang="en",
+        limit=5,
+    )
+    assert sources == []
+    assert len(attempted) == 1
+    assert errors[0]["code"] == "rate_limited"
+
+
+def test_safe_public_fetch_enforces_streaming_byte_limit(monkeypatch):
+    from services import scraper
+
+    class FakeResponse:
+        status_code = 200
+        headers = {"Content-Type": "text/html", "Content-Length": "50"}
+        url = "https://public.example.org"
+        def iter_content(self, chunk_size):
+            yield b"x" * 51
+        def close(self):
+            self.closed = True
+
+    response = FakeResponse()
+    client = Mock()
+    client.get.return_value = response
+    monkeypatch.setattr(scraper, "_session", lambda: client)
+    monkeypatch.setattr(scraper, "_is_safe_public_url", lambda url: (True, None))
+    with pytest.raises(ValueError, match="response_too_large"):
+        scraper._safe_public_fetch(
+            "https://public.example.org",
+            max_bytes=50,
+            allowed_content_types=("text/html",),
+        )
+
+
+def test_official_and_academic_source_classes_are_separate():
+    assert research._source_category({"url": "https://education.go.ke/updates"})[0] == "official_government"
+    assert research._source_category({"url": "https://www.ku.ac.ke/news"})[0] == "official_institution"
+    assert research._source_category({"url": "https://arxiv.org/abs/1234"})[0] == "academic_research"
+
+
+def test_future_publication_dates_are_rejected():
+    now = research._now()
+    window = {"start": now - timedelta(hours=24), "end": now}
+    status, keep = research._window_status({
+        "published_at": (now + timedelta(days=1)).isoformat(),
+    }, window, now)
+    assert status == "invalid_future_date"
+    assert keep is False
+
+
+def test_saved_user_location_is_read_from_preferences_without_ip_lookup(monkeypatch):
+    from services import user_preferences
+
+    record = Mock(settings_json={
+        "language_region": {
+            "research_location": {
+                "city": "Kisumu",
+                "country": "Kenya",
+                "country_code": "KE",
+                "timezone": "Africa/Nairobi",
+                "latitude": -0.0917,
+                "longitude": 34.7680,
+            }
+        }
+    })
+
+    class FakeSession:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def get(self, model, user_id):
+            return record if user_id == "user-123" else None
+
+    monkeypatch.setattr(user_preferences, "SessionLocal", lambda: FakeSession())
+    location = user_preferences.get_user_research_location("user-123")
+    assert location["city"] == "Kisumu"
+    assert location["source"] == "saved_preference"
+    assert "latitude" not in location
+    assert "longitude" not in location
+
+
+def test_partial_provider_failures_are_reported_with_surviving_evidence(monkeypatch):
+    from services import scraper
+
+    monkeypatch.setattr(research, "_cache_get", lambda *args: None)
+    monkeypatch.setattr(research, "_cache_set", lambda *args: None)
+    published = (research._now() - timedelta(hours=1)).isoformat()
+    source = {
+        "title": "University staff strike latest",
+        "url": "https://ku.ac.ke/news/strike",
+        "snippet": "University staff strike in Kenya",
+        "published_at": published,
+        "provider": "brave_news",
+        "country": "GLOBAL",
+    }
+
+    def fake_batch(queries, **kwargs):
+        return [source], [{"provider": "serpapi", "query": queries[0], "code": "provider_http_error"}], [
+            {"query": queries[0], "provider": "brave"},
+            {"query": queries[0], "provider": "serpapi"},
+        ]
+
+    monkeypatch.setattr(research, "_run_search_batch", fake_batch)
+    monkeypatch.setattr(scraper, "_enrich", lambda item: {
+        **item, "retrieved": True, "content": "University staff strike update from the institution."
+    })
+    result = research.run_deep_research(
+        "Research university staff strike in Kenya over the past 24 hours",
+        force_refresh=True,
+    )
+    assert result["research_executed"] is True
+    assert result["source_count"] == 1
+    assert "serpapi" in result["provider_failures"]
+    assert result["status"] == "partial_evidence"
