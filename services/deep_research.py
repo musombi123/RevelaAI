@@ -681,9 +681,10 @@ def _cache_get(key: str, ttl: int) -> dict | None:
 def _cache_set(key: str, payload: dict) -> None:
     try:
         from services import scraper
+        cache = scraper._load_cache()
         with scraper._LOCK:
-            scraper._load_cache()["deep:" + key] = {"retrieved_at": _now().isoformat(), "payload": payload}
-            scraper._save_cache()
+            cache["deep:" + key] = {"retrieved_at": _now().isoformat(), "payload": payload}
+        scraper._save_cache()
     except Exception:
         LOG.debug("Research cache write failed", exc_info=True)
 
