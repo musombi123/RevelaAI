@@ -13,9 +13,9 @@ def test_diagnostics_intent_selects_the_named_read_only_tool():
     assert contract["path"] == "/v1/diagnostics"
 
 
-def test_diagnostics_dispatch_uses_scoped_key_not_admin_channel(monkeypatch):
+def test_diagnostics_dispatch_uses_gateway_scope(monkeypatch):
     monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "revelaai-shared-service-key")
-    monkeypatch.setenv("OLD_ZERO_ADMIN_TOKEN_MUST_NOT_BE_USED", "must-not-be-used-for-brain-tools")
+    monkeypatch.setenv("OLD_TOKEN_SHOULD_NOT_EXIST", "must-not-be-used-for-brain-tools")
     observed = {}
 
     def fake_core(method, path, **kwargs):
@@ -44,7 +44,7 @@ def test_diagnostics_dispatch_uses_scoped_key_not_admin_channel(monkeypatch):
     assert observed["api_key"] is None
     assert observed["gateway_scope"] == "scan:read"
     assert observed["admin"] is False
-    assert "admin" not in observed
+    assert "X-RevelaAI-Service-Token" not in observed and "admin" not in observed
 
 
 def test_diagnostics_tool_catalog_is_included_in_prompt():
@@ -60,7 +60,7 @@ def test_assembly_catalog_intent_selects_read_only_catalog_tool():
     assert contract["path"] == "/v1/assemble/templates"
 
 
-def test_assembly_catalog_dispatch_uses_scoped_key_only(monkeypatch):
+def test_assembly_catalog_dispatch_uses_gateway_scope_only(monkeypatch):
     monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "revelaai-shared-service-key")
     observed = {}
 
