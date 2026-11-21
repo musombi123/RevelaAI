@@ -40,6 +40,13 @@ _STOP = {
     "to", "and", "or", "with", "around", "near", "nearby", "my", "area", "happening",
 }
 _RELATIVE_LOCATION = re.compile(r"\b(?:around me|near me|nearby|in my area|where i am|my location)\b", re.I)
+_GEO_DEPENDENT_QUERY = re.compile(
+    r"\b(?:strike|industrial action|walkout|work stoppage|protest|demonstration|"
+    r"road closure|traffic|power outage|water outage|internet outage|school closure|"
+    r"university staff|public transport disruption|local election|weather alert)\b",
+    re.I,
+)
+_GLOBAL_SCOPE_QUERY = re.compile(r"\b(?:global(?:ly)?|worldwide|international(?:ly)?|across countries)\b", re.I)
 _TIME_WINDOW = re.compile(r"\b(?:over\s+the\s+|during\s+the\s+|within\s+the\s+|in\s+the\s+)?(?:last|past|previous)\s+(\d{1,3})\s+(hours?|hrs?|days?|weeks?)\b", re.I)
 _COUNTRY_TZ = {
     "KE": "Africa/Nairobi", "TZ": "Africa/Dar_es_Salaam", "UG": "Africa/Kampala",
@@ -165,7 +172,10 @@ def resolve_research_location(
     else:
         tz = _valid_timezone(supplied.get("timezone") or timezone_name) or _COUNTRY_TZ.get(resolved_country, "UTC")
     relative = bool(_RELATIVE_LOCATION.search(str(query or "")))
-    needs_location = relative and not (city or region or resolved_country != "GLOBAL")
+    geo_dependent = bool(_GEO_DEPENDENT_QUERY.search(str(query or "")))
+    explicit_global = bool(_GLOBAL_SCOPE_QUERY.search(str(query or "")))
+    has_geography = bool(city or region or resolved_country != "GLOBAL")
+    needs_location = (relative or (geo_dependent and not explicit_global)) and not has_geography
     coords = None
     if not explicit_place and supplied.get("permission_granted") is True and supplied.get("source") == "browser_permission":
         try:
