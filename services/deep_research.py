@@ -986,11 +986,6 @@ def run_deep_research(
             freshness = "pw"
     lang = _country_language(str(resolved.get("country") or "GLOBAL"))
     plan = build_research_plan(question, resolved, window, query_budget=query_budget)
-    if window and "_to_" in str(window.get("label") or ""):
-        start_text, end_text = str(window["label"]).split("_to_", 1)
-        end_before = (datetime.strptime(end_text, "%Y-%m-%d") + timedelta(days=1)).date()
-        date_filter = f"after:{start_text} before:{end_before.isoformat()}"
-        plan["queries"] = [f"{item} {date_filter}" for item in plan["queries"]]
     cache_key = _cache_key(question, resolved, window)
     ttl = 0 if force_refresh else max(0, int(os.getenv("REVELAAI_WEB_REALTIME_TTL", "60"))) if is_current else max(0, int(os.getenv("REVELAAI_WEB_CACHE_TTL", "900")))
     cached = _cache_get(cache_key, ttl)
