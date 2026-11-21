@@ -847,7 +847,7 @@ func TestGeneratedPackagesCompileAndCompose(t *testing.T) {
 }
 
 func TestRemoteMutationRequiresConfiguredToken(t *testing.T) {
-	t.Setenv("GENESIS_ADMIN_TOKEN", "long-test-token")
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", "long-test-token")
 
 	e := newTestEngine(t)
 
@@ -1146,7 +1146,7 @@ func TestCapabilityPlannerFindsReusableLibrariesButDoesNotTrustThem(t *testing.T
 }
 
 func TestCapabilityPlanIsStagedAndExposedByHTTP(t *testing.T) {
-	t.Setenv("GENESIS_ADMIN_TOKEN", "")
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", "")
 
 	e := newTestEngine(t)
 	inv, err := e.Invent(context.Background(), "Create tool: offline file vault")
