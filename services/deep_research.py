@@ -24,7 +24,8 @@ import requests
 
 LOG = logging.getLogger("revelaai.deep_research")
 REQUEST_TIMEOUT = (4, max(6, int(os.getenv("REVELAAI_RESEARCH_PROVIDER_TIMEOUT", "12"))))
-MAX_QUERIES = max(3, min(int(os.getenv("REVELAAI_RESEARCH_MAX_QUERIES", "7")), 10))
+MAX_QUERIES = max(3, min(int(os.getenv("REVELAAI_RESEARCH_MAX_QUERIES", "8")), 10))
+MAX_DEEP_QUERIES = max(MAX_QUERIES, min(int(os.getenv("REVELAAI_RESEARCH_MAX_DEEP_QUERIES", "10")), 12))
 MAX_WORKERS = max(2, min(int(os.getenv("REVELAAI_RESEARCH_CONCURRENCY", "6")), 12))
 MAX_ENRICH = max(1, min(int(os.getenv("REVELAAI_DEEP_RESEARCH_ENRICH_LIMIT", "8")), 12))
 MAX_SOURCES = max(5, min(int(os.getenv("REVELAAI_DEEP_RESEARCH_MAX_SOURCES", "18")), 30))
@@ -141,18 +142,32 @@ def resolve_research_location(
         source = "deployment_default" if configured else "unresolved"
         confidence = "low" if configured else "none"
 
-    city = explicit_city or str(supplied.get("city") or supplied.get("locality") or "").strip()
-    region = str(supplied.get("region") or supplied.get("county") or supplied.get("state") or supplied.get("province") or "").strip()
-    if explicit_city and not supplied:
+    # Any place named in the current question overrides stale saved location
+    # components as a unit, not only its country code.
+    explicit_place = bool(explicit_country or explicit_city)
+    if explicit_city:
+        city = explicit_city
+    elif explicit_country:
+        city = ""
+    else:
+        city = str(supplied.get("city") or supplied.get("locality") or "").strip()
+    region = "" if explicit_place else str(
+        supplied.get("region") or supplied.get("county")
+        or supplied.get("state") or supplied.get("province") or ""
+    ).strip()
+    if explicit_place:
         source = "explicit_query"
         confidence = "high"
-    tz = _valid_timezone(supplied.get("timezone") or timezone_name) or (
-        known_city[1] if known_city else _COUNTRY_TZ.get(resolved_country, "UTC")
-    )
+    if explicit_country:
+        tz = _COUNTRY_TZ.get(resolved_country, "UTC")
+    elif known_city:
+        tz = known_city[1]
+    else:
+        tz = _valid_timezone(supplied.get("timezone") or timezone_name) or _COUNTRY_TZ.get(resolved_country, "UTC")
     relative = bool(_RELATIVE_LOCATION.search(str(query or "")))
     needs_location = relative and not (city or region or resolved_country != "GLOBAL")
     coords = None
-    if supplied.get("permission_granted") is True and supplied.get("source") == "browser_permission":
+    if not explicit_place and supplied.get("permission_granted") is True and supplied.get("source") == "browser_permission":
         try:
             lat, lon = float(supplied.get("latitude")), float(supplied.get("longitude"))
             if -90 <= lat <= 90 and -180 <= lon <= 180:
@@ -162,10 +177,21 @@ def resolve_research_location(
             coords = None
     return {
         "country": resolved_country,
-        "country_name": str(supplied.get("country") or ""),
+        "country_name": (
+            "Kenya" if resolved_country == "KE" else "Tanzania" if resolved_country == "TZ"
+            else "Uganda" if resolved_country == "UG" else "South Africa" if resolved_country == "ZA"
+            else "Rwanda" if resolved_country == "RW" else "Nigeria" if resolved_country == "NG"
+            else "United Kingdom" if resolved_country == "GB" else "United States" if resolved_country == "US"
+            else "Canada" if resolved_country == "CA" else "India" if resolved_country == "IN"
+            else "Japan" if resolved_country == "JP" else "Australia" if resolved_country == "AU"
+            else str(supplied.get("country") or "")
+        ),
         "region": region,
         "city": city,
-        "label": str(supplied.get("label") or ", ".join(x for x in (city, region, resolved_country) if x != "GLOBAL"))[:240],
+        "label": (
+            ", ".join(x for x in (city, region, resolved_country) if x != "GLOBAL")
+            if explicit_place else str(supplied.get("label") or ", ".join(x for x in (city, region, resolved_country) if x != "GLOBAL"))
+        )[:240],
         "timezone": tz,
         "coordinates": coords,
         "source": source,
@@ -176,6 +202,31 @@ def resolve_research_location(
 
 def parse_time_window(query: str, explicit: str | None = None, timezone_name: str = "UTC") -> dict[str, Any] | None:
     value = str(explicit or query or "").strip().lower()
+    tz_name = _valid_timezone(timezone_name) or "UTC"
+    # Explicit YYYY-MM-DD to YYYY-MM-DD ranges are interpreted in the
+    # requested research timezone; the inclusive final day ends at 23:59:59.
+    date_range = re.search(
+        r"(20\d{2}-\d{2}-\d{2})\s*(?:to|through|until|\.\.)\s*(20\d{2}-\d{2}-\d{2})",
+        value,
+        re.I,
+    )
+    if date_range:
+        try:
+            start_date = datetime.strptime(date_range.group(1), "%Y-%m-%d").date()
+            end_date = datetime.strptime(date_range.group(2), "%Y-%m-%d").date()
+            if end_date < start_date:
+                return None
+            local_zone = ZoneInfo(tz_name)
+            start_local = datetime.combine(start_date, datetime.min.time(), tzinfo=local_zone)
+            end_local = datetime.combine(end_date, datetime.max.time().replace(microsecond=0), tzinfo=local_zone)
+            return {
+                "label": f"{start_date.isoformat()}_to_{end_date.isoformat()}",
+                "start": start_local.astimezone(timezone.utc),
+                "end": min(end_local.astimezone(timezone.utc), _now()),
+                "timezone": tz_name,
+            }
+        except (ValueError, ZoneInfoNotFoundError):
+            return None
     hours = None
     if explicit:
         m = re.search(r"(\d{1,4})\s*(h|hr|hrs|hour|hours|d|day|days|w|week|weeks)", value)
@@ -193,17 +244,17 @@ def parse_time_window(query: str, explicit: str | None = None, timezone_name: st
         hours = 24
     if hours is None and re.search(r"\b(?:today|this morning|tonight)\b", value):
         try:
-            local_now = _now().astimezone(ZoneInfo(_valid_timezone(timezone_name) or "UTC"))
+            local_now = _now().astimezone(ZoneInfo(tz_name))
             local_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
             return {"label": "today", "start": local_start.astimezone(timezone.utc),
-                    "end": _now(), "timezone": timezone_name}
+                    "end": _now(), "timezone": tz_name}
         except (ZoneInfoNotFoundError, ValueError):
             pass
     if hours is None:
         return None
     end = _now()
     return {"label": f"last_{hours}_hours", "start": end - timedelta(hours=hours),
-            "end": end, "timezone": _valid_timezone(timezone_name) or "UTC"}
+            "end": end, "timezone": tz_name}
 
 def parse_publication_date(value: Any) -> datetime | None:
     if isinstance(value, datetime):
@@ -259,7 +310,14 @@ def _topic(query: str) -> str:
     cleaned = [token for token in tokens if token.casefold() not in _STOP and len(token) > 1]
     return " ".join(cleaned)[:180] or str(query or "").strip()[:180]
 
-def build_research_plan(query: str, location: dict[str, Any], time_window: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_research_plan(
+    query: str,
+    location: dict[str, Any],
+    time_window: dict[str, Any] | None = None,
+    *,
+    query_budget: int | None = None,
+) -> dict[str, Any]:
+    query_budget = max(3, min(int(query_budget or MAX_QUERIES), MAX_DEEP_QUERIES))
     topic = _topic(query)
     geo = " ".join(x for x in (location.get("city"), location.get("region"), location.get("country") if location.get("country") != "GLOBAL" else "") if x)
     country = str(location.get("country") or "GLOBAL")
@@ -267,7 +325,7 @@ def build_research_plan(query: str, location: dict[str, Any], time_window: dict[
     queries: list[str] = []
     def add(value: str):
         value = re.sub(r"\s+", " ", value).strip()
-        if value and value.casefold() not in {x.casefold() for x in queries} and len(queries) < MAX_QUERIES:
+        if value and value.casefold() not in {x.casefold() for x in queries} and len(queries) < query_budget:
             queries.append(value[:250])
     add(f'"{topic}" {geo}'.strip())
     is_strike = bool(re.search(r"\b(strike|industrial action|walkout|work stoppage|labour action|labor action|mgomo)\b", topic, re.I))
@@ -301,6 +359,7 @@ def build_research_plan(query: str, location: dict[str, Any], time_window: dict[
         "time_window": ({**time_window, "start": time_window["start"].isoformat(),
                          "end": time_window["end"].isoformat()} if time_window else None),
         "research_mode": "current_events" if current else "general",
+        "query_budget": query_budget,
         "official_query_count": len(official_queries),
     }
 
@@ -330,7 +389,8 @@ def _request(url: str, *, params: dict | None = None, headers: dict | None = Non
 
 def _source(title: Any, url: Any, snippet: Any, provider: str, publisher: Any = "",
             published: Any = None, updated: Any = None, author: Any = None,
-            country: str = "GLOBAL", language: str = "en", source_type: str = "") -> dict[str, Any] | None:
+            country: str = "GLOBAL", language: str = "en", source_type: str = "",
+            discovered: Any = None) -> dict[str, Any] | None:
     link = str(url or "").strip()
     if not link.startswith(("https://", "http://")):
         return None
@@ -340,6 +400,7 @@ def _source(title: Any, url: Any, snippet: Any, provider: str, publisher: Any = 
         "source": str(publisher or "").strip()[:160], "provider": provider,
         "published": str(published or "")[:160], "published_at": str(published or "")[:160] or None,
         "updated_at": str(updated or "")[:160] or None, "author": str(author or "")[:160] or None,
+        "discovered_at": str(discovered or "")[:160] or None,
         "country": country or "GLOBAL", "language": language or "en", "source_type": source_type or "",
     }
 
@@ -470,10 +531,13 @@ def _gdelt(query: str, country: str, freshness: str, limit: int) -> list[dict]:
         if not isinstance(item, dict):
             continue
         source_country = str(item.get("sourceCountry") or country or "GLOBAL").upper()
-        out_item = _source(item.get("title"), item.get("url"), item.get("seendate"), "gdelt",
-                           item.get("domain") or item.get("sourceCommonName"),
-                           item.get("seendate"), item.get("seendate"), None,
-                           source_country, item.get("language") or _country_language(country))
+        out_item = _source(
+            item.get("title"), item.get("url"), item.get("title"), "gdelt",
+            item.get("domain") or item.get("sourceCommonName"),
+            published=None, updated=None, author=None,
+            country=source_country, language=item.get("language") or _country_language(country),
+            discovered=item.get("seendate"),
+        )
         if out_item:
             out.append(out_item)
     return out
@@ -776,6 +840,14 @@ def run_deep_research(
                 "errors": [{"code": "location_required", "message": "Choose a city, region or country, or allow location access in the client."}],
                 "research_executed": False}
     window = parse_time_window(question, time_window, resolved["timezone"])
+    depth_value = str(depth or "standard").strip().lower()
+    deep_mode = depth_value == "deep"
+    try:
+        deep_mode = deep_mode or int(depth_value) >= 2
+    except (TypeError, ValueError):
+        pass
+    query_budget = MAX_DEEP_QUERIES if deep_mode else MAX_QUERIES
+    enrich_budget = min(MAX_ENRICH + (4 if deep_mode else 0), 12)
     is_current = bool(realtime if realtime is not None else scraper.is_realtime_query(question) or window)
     is_news = bool(re.search(r"\b(news|strike|industrial action|breaking|protest|election|outage|accident|announcement|statement|happening)\b", question, re.I))
     if window:
@@ -785,7 +857,7 @@ def run_deep_research(
         if is_current and not freshness:
             freshness = "pw"
     lang = _country_language(str(resolved.get("country") or "GLOBAL"))
-    plan = build_research_plan(question, resolved, window)
+    plan = build_research_plan(question, resolved, window, query_budget=query_budget)
     cache_key = _cache_key(question, resolved, window)
     ttl = 0 if force_refresh else max(0, int(os.getenv("REVELAAI_WEB_REALTIME_TTL", "60"))) if is_current else max(0, int(os.getenv("REVELAAI_WEB_CACHE_TTL", "900")))
     cached = _cache_get(cache_key, ttl)
@@ -800,8 +872,8 @@ def run_deep_research(
                  "country": resolved["country"], "region": resolved.get("region"), "city": resolved.get("city")},
                 {"stage": "planning_queries", "status": "completed", "query_count": len(plan["queries"])}]
     all_raw, all_errors, all_attempted = [], [], []
-    first_batch = plan["queries"][:min(4, len(plan["queries"]))]
-    batch_limit = min(max(3, limit), 10)
+    first_batch = plan["queries"][:min(5 if deep_mode else 4, len(plan["queries"]))]
+    batch_limit = min(max(3, limit), 12 if deep_mode else 10)
     if is_news or is_current:
         raw, errors, attempted = _run_search_batch(
             first_batch, location=resolved, news=True, freshness=freshness,
@@ -815,7 +887,7 @@ def run_deep_research(
 
         # Search the general web separately from news indexes so official
         # institution pages and primary documents remain discoverable.
-        web_queries = first_batch[:min(3, len(first_batch))]
+        web_queries = first_batch[:min(4 if deep_mode else 3, len(first_batch))]
         web_raw, web_errors, web_attempted = _run_search_batch(
             web_queries, location=resolved, news=False, freshness=freshness,
             lang=lang, limit=batch_limit,
@@ -871,7 +943,7 @@ def run_deep_research(
     seen = _dedupe(all_raw)
     enriched = []
     with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, max(1, min(MAX_ENRICH, len(seen))))) as pool:
-        futures = {pool.submit(scraper._enrich, item): item for item in seen[:MAX_ENRICH]}
+        futures = {pool.submit(scraper._enrich, item): item for item in seen[:enrich_budget]}
         for future in as_completed(futures):
             original = futures[future]
             try:
@@ -884,7 +956,7 @@ def run_deep_research(
                 item["extraction_status"] = "failed"
                 item["extraction_error"] = type(exc).__name__
                 enriched.append(item)
-    enriched.extend({**item, "extraction_status": "not_attempted"} for item in seen[MAX_ENRICH:])
+    enriched.extend({**item, "extraction_status": "not_attempted"} for item in seen[enrich_budget:])
     progress.append({"stage": "examining_original_sources", "status": "completed",
                      "pages_inspected": sum(1 for item in enriched if item.get("extraction_status") == "extracted")})
 
