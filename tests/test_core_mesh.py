@@ -380,3 +380,35 @@ def test_reachable_registry_with_one_active_signed_tool_reports_dispatch_readine
     assert genesis["signed_tool_registry_ready"] is True
     assert genesis["active_signed_tools_count"] == 1
     assert snapshot["configuration"]["genesis_signed_tools_ready_to_dispatch"] is True
+
+
+def test_zero_catalogue_is_registered_and_dispatcher_readiness_uses_live_core_and_brain_credential(monkeypatch):
+    monkeypatch.setenv("USECT_ZERO_BRAIN_TOKEN", "scoped-brain-test-token")
+    monkeypatch.setattr(core_mesh, "_safe_fetch", _mesh_probe_payloads({"tools": [], "count": 0}))
+
+    snapshot = core_mesh._dashboard_snapshot()
+    configuration = snapshot["configuration"]
+
+    assert configuration["zero_enabled"] is True
+    assert configuration["zero_brain_dispatcher_enabled"] is True
+    assert configuration["zero_tool_dispatcher_ready"] is True
+    assert configuration["zero_registered_tool_count"] == 9
+    assert configuration["zero_read_only_tool_count"] == 4
+    assert configuration["zero_action_tool_count"] == 5
+
+
+def test_zero_dispatcher_is_not_reported_ready_when_core_health_is_unavailable(monkeypatch):
+    monkeypatch.setenv("USECT_ZERO_BRAIN_TOKEN", "scoped-brain-test-token")
+
+    def fake_safe_fetch(_base, path, *, headers=None):
+        if path == "/v1/health":
+            return {"status": "unavailable", "reachable": False, "reason": "core_service_unreachable"}
+        return _mesh_probe_payloads({"tools": [], "count": 0})("ignored", path, headers=headers)
+
+    monkeypatch.setattr(core_mesh, "_safe_fetch", fake_safe_fetch)
+    snapshot = core_mesh._dashboard_snapshot()
+    configuration = snapshot["configuration"]
+
+    assert configuration["zero_brain_dispatcher_enabled"] is True
+    assert configuration["zero_tool_dispatcher_ready"] is False
+    assert snapshot["cores"]["zero"]["reachable"] is False
