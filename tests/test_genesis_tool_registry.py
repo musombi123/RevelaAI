@@ -62,18 +62,18 @@ def test_registry_uses_shared_local_core_default_without_a_tool_url_setting(monk
         "DYNO",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
 
     base, headers = tool_registry._configuration()
 
     assert base == "http://127.0.0.1:8781"
-    assert headers["X-Genesis-Token"] == "test-token"
+    assert headers["X-RevelaAI-Service-Token"] == "test-token"
 
 
 def test_registry_unavailable_does_not_return_empty_success(monkeypatch):
     monkeypatch.setenv("RENDER", "true")
     monkeypatch.delenv("GENESIS_BASE_URL", raising=False)
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     try:
         tool_registry.list_active_tools()
     except tool_registry.GenesisToolRegistryError as exc:
@@ -85,7 +85,7 @@ def test_registry_unavailable_does_not_return_empty_success(monkeypatch):
 
 def test_execution_is_delegated_to_genesis_and_bounds_arguments(monkeypatch):
     monkeypatch.setenv("GENESIS_BASE_URL", "https://genesis.example.invalid")
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     seen = {}
 
     def fake_request(path, *, method="GET", payload=None):
@@ -104,7 +104,7 @@ def test_execution_is_delegated_to_genesis_and_bounds_arguments(monkeypatch):
 
 def test_execution_rejects_oversized_arguments_before_network(monkeypatch):
     monkeypatch.setenv("GENESIS_BASE_URL", "https://genesis.example.invalid")
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     monkeypatch.setattr(
         tool_registry,
         "_request",
@@ -134,9 +134,9 @@ def test_provider_context_selects_native_gemini_or_prompt_based_fallback():
         assert "genesis_safe_tool" in result["tool_catalog"]
 
 
-def test_tier2_confirmation_is_forwarded_as_a_one_use_token(monkeypatch):
+def test_tier2_confirmation_is_forwarded_as_owner_approved_one_use_request(monkeypatch):
     monkeypatch.setenv("GENESIS_BASE_URL", "https://genesis.example.invalid")
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     seen = {}
 
     def fake_request(path, *, method="GET", payload=None, extra_headers=None, timeout=8.0):
@@ -153,18 +153,22 @@ def test_tier2_confirmation_is_forwarded_as_a_one_use_token(monkeypatch):
         "1.0.0",
         "a" * 64,
         {"action": "inspect", "consent": True},
-        action_approval_token="test-action-approval",
+        actor_user_id="owner-user-1",
     )
     assert result["status"] == "confirmed"
     assert seen["path"].endswith("/confirm")
     assert seen["method"] == "POST"
     assert seen["payload"] == {"arguments": {"action": "inspect", "consent": True}}
-    assert seen["headers"] == {"X-Genesis-Action-Approval": "test-action-approval"}
+    assert seen["headers"] == {
+        "X-RevelaAI-Actor-ID": "owner-user-1",
+        "X-RevelaAI-Owner-Approved": "true",
+        "X-RevelaAI-Action-Confirmed": "true",
+    }
 
 
 def test_confirmation_rejects_invalid_or_oversized_arguments_before_network(monkeypatch):
     monkeypatch.setenv("GENESIS_BASE_URL", "https://genesis.example.invalid")
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     monkeypatch.setattr(
         tool_registry,
         "_request",
@@ -174,7 +178,7 @@ def test_confirmation_rejects_invalid_or_oversized_arguments_before_network(monk
         tool_registry.confirm_tier2_action(
             "safe_tool", "1.0.0", "a" * 64,
             {"action": "x", "payload": "x" * 70000},
-            action_approval_token="test-action-approval",
+            actor_user_id="owner-user-1",
         )
     except tool_registry.GenesisToolRegistryError as exc:
         assert exc.code == "invalid_tool_arguments"
@@ -184,15 +188,15 @@ def test_confirmation_rejects_invalid_or_oversized_arguments_before_network(monk
 
 def test_render_private_genesis_hostport_is_normalized(monkeypatch):
     monkeypatch.setenv("GENESIS_BASE_URL", "genesis-core-one:10000")
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     base, headers = tool_registry._configuration()
     assert base == "http://genesis-core-one:10000"
-    assert headers["X-Genesis-Token"] == "test-token"
+    assert headers["X-RevelaAI-Service-Token"] == "test-token"
 
 
 def test_public_plain_http_genesis_url_is_rejected(monkeypatch):
     monkeypatch.setenv("GENESIS_BASE_URL", "http://genesis.example.com")
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     try:
         tool_registry._configuration()
     except tool_registry.GenesisToolRegistryError as exc:
@@ -202,7 +206,7 @@ def test_public_plain_http_genesis_url_is_rejected(monkeypatch):
 
 
 def test_genesis_url_rejects_credentials_and_paths(monkeypatch):
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     for value in (
         "https://user:pass@genesis.example.com",
         "https://genesis.example.com/api",
@@ -219,7 +223,7 @@ def test_genesis_url_rejects_credentials_and_paths(monkeypatch):
 
 def test_public_ipv6_http_genesis_url_is_rejected(monkeypatch):
     monkeypatch.setenv("GENESIS_BASE_URL", "http://[2001:db8::1]:8781")
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     try:
         tool_registry._configuration()
     except tool_registry.GenesisToolRegistryError as exc:
@@ -230,7 +234,7 @@ def test_public_ipv6_http_genesis_url_is_rejected(monkeypatch):
 
 def test_genesis_registry_request_bypasses_environment_proxies(monkeypatch):
     monkeypatch.setenv("GENESIS_BASE_URL", "https://genesis.example.com")
-    monkeypatch.setenv("GENESIS_ADMIN_TOKEN", "test-token")
+    monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-token")
     observed = {}
 
     class FakeResponse:
@@ -248,7 +252,7 @@ def test_genesis_registry_request_bypasses_environment_proxies(monkeypatch):
     monkeypatch.setattr(tool_registry.requests, "request", fake_request)
     result = tool_registry._request("/v1/genesis/registry/tools")
     assert result == {"tools": []}
-    assert observed["kwargs"]["headers"]["X-Genesis-Token"] == "test-token"
+    assert observed["kwargs"]["headers"]["X-RevelaAI-Service-Token"] == "test-token"
     assert observed["kwargs"]["proxies"] == {"http": "", "https": ""}
 
 
@@ -309,8 +313,8 @@ def test_active_tool_listing_requires_matching_signed_identity_and_passed_eviden
     assert result == [good]
 
 
-def test_tier0_activation_does_not_require_owner_secret(monkeypatch):
-    monkeypatch.delenv("GENESIS_OWNER_APPROVAL_TOKEN", raising=False)
+def test_tier0_activation_does_not_require_owner_identity(monkeypatch):
+    monkeypatch.setenv("GENESIS_OWNER_USER_IDS", "owner-user-1")
     observed = {}
 
     def fake_request(path, *, method="GET", payload=None, extra_headers=None, timeout=8.0):

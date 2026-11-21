@@ -40,7 +40,7 @@ _ACTIVITY_SUMMARY_FIELDS = (
 )
 
 # Public, model-readable tool contract. The runtime dispatcher below retains
-# strict allowlisted routes and never exposes the admin token to the model.
+# strict allowlisted routes and never exposes the gateway credential to the model.
 TOOL_CATALOG: tuple[dict[str, Any], ...] = (
     {
         "name": "usect_zero_scan_repository",
@@ -390,7 +390,7 @@ def _record_activity(outcome: dict[str, Any]) -> None:
 
 
 def execute_tool(operation: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Invoke one known tool using its dedicated scoped brain key, never admin credentials."""
+    """Invoke one known tool using the shared gateway credential and a bounded tool scope."""
     spec = _CATALOG_BY_OPERATION.get(str(operation or ""))
     if spec is None:
         return {
@@ -417,16 +417,13 @@ def execute_tool(operation: str, arguments: dict[str, Any] | None = None) -> dic
         })
         return result
 
-    # Match the canonical Render Blueprint name and retain the legacy alias.
-    api_key = (
-        os.getenv("USECT_ZERO_BRAIN_TOKEN", "").strip()
-        or os.getenv("USECT_ZERO_BRAIN_API_KEY", "").strip()
-    )
-    if not api_key:
+    # First-party AI tools use the same gateway-owned core credential as the
+    # other cores; the operation scope is asserted separately by this allowlisted dispatcher.
+    if not os.getenv("REVELAAI_CORE_SERVICE_TOKEN", "").strip():
         result.update({
             "status": "unavailable",
-            "error_code": "usect_zero_brain_token_missing",
-            "message": "Scoped USECT-ZERO tool access is unavailable for this operation.",
+            "error_code": "revelaai_core_service_token_missing",
+            "message": "RevelaAI internal core authentication is not configured.",
         })
         return result
 
@@ -471,7 +468,7 @@ def execute_tool(operation: str, arguments: dict[str, Any] | None = None) -> dic
             method,
             spec["path"],
             body=body,
-            api_key=api_key,
+            gateway_scope=spec["scope"],
             admin=False,
         )
         safe_payload = _scan_summary(reply.payload) if operation == "scan" and isinstance(reply.payload, dict) else _sanitize(reply.payload)
@@ -484,7 +481,7 @@ def execute_tool(operation: str, arguments: dict[str, Any] | None = None) -> dic
         })
         if reply.status_code in {401, 403}:
             result["error_code"] = "usect_zero_scope_denied"
-            result["message"] = "The configured brain key is missing the required scope or is invalid."
+            result["message"] = "The RevelaAI gateway credential or declared tool scope was rejected."
         elif reply.status_code in {409, 422}:
             result["error_code"] = "usect_zero_operation_blocked"
             result["message"] = "The core rejected this operation; inspect the returned result before deciding the next step."

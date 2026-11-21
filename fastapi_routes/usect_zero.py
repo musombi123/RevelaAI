@@ -1,9 +1,9 @@
-"""Native FastAPI gateway for the private USECT-ZERO Go core.
+"""Authenticated RevelaAI gateway for the USECT-ZERO Go core.
 
-Client bearer credentials are never forwarded to the core. Administrator calls
-require authoritative RevelaCode role verification and a separate server-side
-USECT_ZERO_ADMIN_TOKEN; developer X-API-Key values are forwarded only for
-scoped core operations that explicitly allow them.
+Logged-in RevelaCode sessions are verified by the primary backend. The gateway
+then attaches its one server-side core credential and a fixed operation scope.
+Browser bearer sessions are never forwarded to the Go service. Optional
+developer API keys and enrolled-device credentials remain independent grants.
 """
 from __future__ import annotations
 
@@ -17,10 +17,11 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from fastapi_routes.admin_auth import require_platform_admin
+from fastapi_routes.auth import resolve_revelacode_user
 from services.usect_zero_client import (
     MAX_REQUEST_BYTES,
     CoreReply,
-    USECTZeroAdminTokenMissing,
+    USECTZeroServiceTokenMissing,
     USECTZeroConfigurationError,
     USECTZeroDisabled,
     USECTZeroError,
@@ -107,10 +108,17 @@ def _proxy(
     forward_api_key: bool = True,
     forward_device_token: bool = False,
     body: bytes | None = None,
+    gateway_scope: str | None = None,
 ):
-    # Only X-API-Key may be passed through for scoped developer operations.
-    # An end-user Authorization bearer token is never sent to the private core.
+    # An explicit developer key keeps the external API-key path. Otherwise
+    # first-party scoped calls require the user's existing RevelaCode login.
     api_key = None if admin or not forward_api_key else request.headers.get("X-API-Key")
+    if gateway_scope is not None and not admin and not api_key:
+        actor, auth_error = resolve_revelacode_user(request.headers.get("Authorization", ""))
+        if auth_error:
+            return auth_error
+        if not actor:
+            return _error("authentication_required", "Sign in with your RevelaCode account to use USECT-ZERO.", 401)
     try:
         reply: CoreReply = request_core(
             method,
@@ -120,6 +128,7 @@ def _proxy(
             api_key=api_key,
             admin=admin,
             device_token=request.headers.get("X-Device-Token") if forward_device_token else None,
+            gateway_scope=gateway_scope if not api_key else None,
         )
         return JSONResponse(reply.payload, status_code=reply.status_code)
     except USECTZeroDisabled:
@@ -128,10 +137,10 @@ def _proxy(
             "USECT-ZERO is not enabled for this backend deployment.",
             503,
         )
-    except USECTZeroAdminTokenMissing:
+    except USECTZeroServiceTokenMissing:
         return _error(
-            "usect_zero_admin_not_configured",
-            "Administrative integration is not configured on this backend.",
+            "revelaai_core_service_token_missing",
+            "The shared RevelaAI core credential is not configured on this backend.",
             503,
         )
     except USECTZeroPayloadTooLarge:
@@ -216,10 +225,10 @@ def _health_proxy(request_like):
             "USECT-ZERO is not enabled for this backend deployment.",
             503,
         )
-    except USECTZeroAdminTokenMissing:
+    except USECTZeroServiceTokenMissing:
         return _error(
-            "usect_zero_admin_not_configured",
-            "Administrative integration is not configured on this backend.",
+            "revelaai_core_service_token_missing",
+            "The shared RevelaAI core credential is not configured on this backend.",
             503,
         )
     except USECTZeroPayloadTooLarge:
@@ -422,6 +431,7 @@ async def core_diagnostics(request: Request):
         "GET",
         "/v1/diagnostics",
         request=request,
+        gateway_scope="scan:read",
     )
 
 
@@ -432,6 +442,7 @@ async def scan_repository(request: Request):
         "GET",
         "/v1/scan",
         request=request,
+        gateway_scope="scan:read",
     )
 
 
@@ -460,6 +471,7 @@ async def propose_healing(request: Request):
         "/v1/heal/proposals",
         request=request,
         body=body,
+        gateway_scope="heal:propose",
     )
 
 
@@ -482,14 +494,14 @@ async def approve_healing(proposal_id: str, request: Request):
 @router.get("/assemble/boards")
 async def list_assembly_board_profiles(request: Request):
     return await run_in_threadpool(
-        _proxy, "GET", "/v1/assemble/boards", request=request
+        _proxy, "GET", "/v1/assemble/boards", request=request, gateway_scope="scan:read"
     )
 
 
 @router.get("/assemble/templates")
 async def list_assembly_templates(request: Request):
     return await run_in_threadpool(
-        _proxy, "GET", "/v1/assemble/templates", request=request
+        _proxy, "GET", "/v1/assemble/templates", request=request, gateway_scope="scan:read"
     )
 
 
@@ -499,7 +511,7 @@ async def assemble_proposal(request: Request):
     if error:
         return error
     return await run_in_threadpool(
-        _proxy, "POST", "/v1/assemble", request=request, body=body
+        _proxy, "POST", "/v1/assemble", request=request, body=body, gateway_scope="assemble:propose"
     )
 
 
@@ -509,7 +521,7 @@ async def compare_radar_evidence(request: Request):
     if error:
         return error
     return await run_in_threadpool(
-        _proxy, "POST", "/v1/radar/compare", request=request, body=body
+        _proxy, "POST", "/v1/radar/compare", request=request, body=body, gateway_scope="radar:compare"
     )
 
 
@@ -519,7 +531,7 @@ async def propose_bridge_plan(request: Request):
     if error:
         return error
     return await run_in_threadpool(
-        _proxy, "POST", "/v1/bridge/plan", request=request, body=body
+        _proxy, "POST", "/v1/bridge/plan", request=request, body=body, gateway_scope="bridge:propose"
     )
 
 
@@ -529,5 +541,5 @@ async def compile_rv_plan(request: Request):
     if error:
         return error
     return await run_in_threadpool(
-        _proxy, "POST", "/v1/mind/compile", request=request, body=body
+        _proxy, "POST", "/v1/mind/compile", request=request, body=body, gateway_scope="mind:compile"
     )
