@@ -1897,7 +1897,7 @@ class LiveWebResearcher:
                 query,
                 limit=limit,
                 realtime=realtime_mode,
-                force_refresh=force_refresh or realtime_mode,
+                force_refresh=force_refresh or realtime_mode or bool(time_window),
                 location=location,
                 country=country,
                 timezone_name=timezone_name,
