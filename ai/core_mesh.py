@@ -21,6 +21,7 @@ import requests
 
 from services.core_config import core_base_url, core_admin_token
 from services.usect_zero_client import is_enabled as usect_zero_is_enabled
+from ai.usect_zero_tools import TOOL_CATALOG as ZERO_TOOL_CATALOG
 
 
 CACHE_TTL_SECONDS = 12.0
@@ -239,6 +240,19 @@ def _dashboard_snapshot() -> dict:
     zero_online = _is_online(zero_health)
     one_online = _is_online(one_health) and _is_online(one_status)
     two_online = _is_online(two_health)
+    zero_brain_credential_configured = bool(
+        os.getenv("USECT_ZERO_BRAIN_TOKEN", "").strip()
+        or os.getenv("USECT_ZERO_BRAIN_API_KEY", "").strip()
+    )
+    zero_read_only_tool_count = sum(
+        1 for item in ZERO_TOOL_CATALOG
+        if str(item.get("scope") or "").endswith(":read")
+    )
+    zero_action_tool_count = max(0, len(ZERO_TOOL_CATALOG) - zero_read_only_tool_count)
+    zero_dispatcher_enabled = bool(
+        usect_zero_is_enabled() and zero_brain_credential_configured
+    )
+    zero_dispatcher_ready = bool(zero_online and zero_dispatcher_enabled)
     # Keep registry reachability separate from signing readiness. An empty but
     # reachable registry is a known zero; a failed probe is an unknown count.
     registry_available = (
@@ -369,12 +383,13 @@ def _dashboard_snapshot() -> dict:
             # the Blueprint. Do not require a manually provisioned developer key,
             # duplicated URL alias, feature flag, or timeout override.
             "zero_admin_token_configured": bool(core_admin_token("zero")),
-            "zero_brain_token_configured": bool(os.getenv("USECT_ZERO_BRAIN_TOKEN", "").strip()),
+            "zero_brain_token_configured": zero_brain_credential_configured,
             "zero_enabled": usect_zero_is_enabled(),
-            "zero_brain_dispatcher_enabled": bool(
-                usect_zero_is_enabled()
-                and os.getenv("USECT_ZERO_BRAIN_TOKEN", "").strip()
-            ),
+            "zero_brain_dispatcher_enabled": zero_dispatcher_enabled,
+            "zero_tool_dispatcher_ready": zero_dispatcher_ready,
+            "zero_registered_tool_count": len(ZERO_TOOL_CATALOG),
+            "zero_read_only_tool_count": zero_read_only_tool_count,
+            "zero_action_tool_count": zero_action_tool_count,
             "zero_admin_actions_ready": bool(core_admin_token("zero")),
             "genesis_proxy_credential_configured": bool(os.getenv("GENESIS_ADMIN_TOKEN") or os.getenv("GENESIS_TOKEN")),
             "genesis_orchestrator_tools_enabled": orchestrator_tools_enabled,
