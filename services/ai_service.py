@@ -1352,7 +1352,7 @@ def process_message(
                 "USECT-ZERO was selected for this engineering task, but the "
                 "tool is unavailable or not configured. I have not substituted "
                 "a generic answer or claimed the operation ran. Check the "
-                "USECT-ZERO service, feature flag, and scoped brain API key."
+                "USECT-ZERO service and the shared RevelaAI core credential."
             ),
             "confidence": "low",
             "intent": intent,
