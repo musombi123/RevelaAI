@@ -1137,3 +1137,37 @@ def test_research_complete_requires_sufficient_evidence_not_only_provider_calls(
     assert result["research_executed"] is True
     assert result["research_complete"] is False
     assert result["status"] == "partial_evidence"
+
+
+def test_brave_uses_supported_language_filter_for_east_africa(monkeypatch):
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "test-key")
+    response = Mock()
+    response.json.return_value = {"results": []}
+    captured = {}
+    def fake_request(url, *, params=None, **kwargs):
+        captured.update(url=url, params=params)
+        return response
+    monkeypatch.setattr(research, "_request", fake_request)
+    research._brave("mgomo wa wafanyakazi wa vyuo vikuu", "KE", True, 5, "pd")
+    assert captured["params"]["country"] == "KE"
+    assert captured["params"]["search_lang"] == "en"
+
+
+def test_brave_custom_range_uses_documented_exact_freshness_filter(monkeypatch):
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "test-key")
+    captured = {}
+    def fake_brave(query, country, news, limit, freshness):
+        captured.update(query=query, country=country, news=news, freshness=freshness)
+        return []
+    monkeypatch.setattr(research, "_brave", fake_brave)
+    window = research.parse_time_window(
+        "Research 2026-11-10 to 2026-11-15",
+        timezone_name="Africa/Nairobi",
+    )
+    providers = dict(research._provider_functions(
+        "university staff strike", "KE", "ke", True, "", "en", 5, window
+    ))
+    providers["brave"]()
+    assert captured["freshness"] == "2026-11-10to2026-11-15"
+    assert "after:2026-11-10" in captured["query"]
+    assert "before:2026-11-16" in captured["query"]
