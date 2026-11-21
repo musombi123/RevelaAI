@@ -72,6 +72,10 @@ services:
         value: "9"
       - key: REVELAAI_RESEARCH_MAX_DEEP_QUERIES
         value: "10"
+      - key: REVELAAI_PROVIDER_CIRCUIT_FAILURES
+        value: "4"
+      - key: REVELAAI_PROVIDER_CIRCUIT_COOLDOWN
+        value: "60"
       - key: REVELAAI_RESEARCH_CONCURRENCY
         value: "6"
       - key: REVELAAI_DEEP_RESEARCH_ENRICH_LIMIT
