@@ -101,7 +101,7 @@ services:
           type: web
           name: usect-zero-core-free
           envVarKey: USECT_ZERO_PUBLIC_URL
-            - key: GENESIS_BASE_URL
+      - key: GENESIS_BASE_URL
         fromService:
           type: web
           name: genesis-core-one-free
@@ -111,7 +111,7 @@ services:
       # User IDs authorized to explicitly approve Tier 1-2 Genesis activation/rollback.
       - key: GENESIS_OWNER_USER_IDS
         sync: false
-            - key: MIND_BASE_URL
+      - key: MIND_BASE_URL
         fromService:
           type: web
           name: infinite-mind-core-free
@@ -134,8 +134,6 @@ services:
     startCommand: ./usect-zero -mode serve -root .. -listen 0.0.0.0:$PORT
     envVars:
       - fromGroup: revelaa-core-auth
-      - fromGroup: revelaa-core-auth
-      - fromGroup: revelaa-core-auth
       # Self-reference Render's generated HTTPS URL for other services to consume.
       - key: USECT_ZERO_PUBLIC_URL
         fromService:
@@ -144,7 +142,7 @@ services:
           envVarKey: RENDER_EXTERNAL_URL
       - key: USECT_ZERO_DATA_DIR
         value: ./.revela-state/usect-zero
-        # Core-One: standalone Genesis service. Build from the repository root so
+  # Core-One: standalone Genesis service. Build from the repository root so
   # sibling-module replacements (core-zero/core-one/lib/worldwide) remain visible.
   - type: web
     name: genesis-core-one-free
@@ -154,6 +152,7 @@ services:
     buildCommand: go -C core-one build -o ./genesis-server ./cmd/genesis
     startCommand: ./core-one/genesis-server -mode serve -repo-root . -listen 0.0.0.0:$PORT -interval 60s
     envVars:
+      - fromGroup: revelaa-core-auth
       # Self-reference Render's generated HTTPS URL for other services to consume.
       - key: GENESIS_PUBLIC_URL
         fromService:
@@ -195,6 +194,7 @@ services:
     buildCommand: go -C core-two build -o ./revela-mind ./cmd/revela-mind
     startCommand: ./core-two/revela-mind -daemon -repo-root . -listen 0.0.0.0:$PORT -interval 24h
     envVars:
+      - fromGroup: revelaa-core-auth
       # Self-reference Render's generated HTTPS URL for other services to consume.
       - key: MIND_PUBLIC_URL
         fromService:
