@@ -248,13 +248,13 @@ Configure any combination of the following server-side provider credentials. Pro
 
 - SERPAPI_API_KEY (or SERPAPI_KEY) — Google web and Google News search.
 - BRAVE_SEARCH_API_KEY (or BRAVE_API_KEY) — Brave web and news search.
-- BING_SEARCH_API_KEY (or AZURE_BING_SEARCH_KEY) — Bing web and news search.
-- GOOGLE_CSE_API_KEY plus GOOGLE_CSE_CX — Google Programmable Search.
+- BING_SEARCH_API_ENDPOINT plus BING_SEARCH_GATEWAY_KEY — optional deployment-managed Bing-compatible proxy using the adapter's documented JSON response shape. The retired classic Bing Search REST endpoints are not called directly. Microsoft's supported Grounding with Bing Search product requires Azure AI Agents integration; this repository does not claim that integration is present.
+- GOOGLE_CSE_API_KEY plus GOOGLE_CSE_CX — legacy Google Custom Search JSON API for existing customers only; Google has closed it to new customers and announced transition by January 1, 2027. Plan a supported replacement before then.
 - SEARXNG_BASE_URL — optional self-hosted SearXNG endpoint.
 - GDELT, Google News RSS and configured regional/global RSS feeds provide additional public discovery paths and do not require a search API key.
 - DuckDuckGo is retained as a limited fallback; it is not treated as the sole production search source.
 
-Secrets must be configured in the backend deployment environment, never in browser code. render.yaml declares optional Render environment slots; adding a slot does not mean a provider credential has been supplied or verified.
+Secrets must be configured in the backend deployment environment, never in browser code. render.yaml declares optional Render environment slots; adding a slot does not mean a provider credential has been supplied or verified. Brave Search is the recommended actively supported keyed search provider in this setup. Check each vendor's current API lifecycle and account eligibility before provisioning.
 
 ### Location and timezone
 
