@@ -392,7 +392,7 @@ def test_zero_catalogue_is_registered_and_dispatcher_readiness_uses_live_core_an
     assert configuration["zero_enabled"] is True
     assert configuration["zero_brain_dispatcher_enabled"] is True
     assert configuration["zero_tool_dispatcher_ready"] is True
-    assert configuration["zero_registered_tool_count"] == 9
+    assert configuration["zero_catalogue_tool_count"] == 9
     assert configuration["zero_read_only_tool_count"] == 4
     assert configuration["zero_action_tool_count"] == 5
 
