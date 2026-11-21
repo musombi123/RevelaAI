@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from services.core_config import core_base_url, core_admin_token
+from services.core_config import core_base_url, core_service_token
 
 MAX_REQUEST_BYTES = 1 * 1024 * 1024
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
@@ -33,8 +33,12 @@ class USECTZeroConfigurationError(USECTZeroError):
     """The operator-provided core configuration is invalid."""
 
 
-class USECTZeroAdminTokenMissing(USECTZeroError):
-    """Admin-only forwarding cannot run without a separately configured token."""
+class USECTZeroServiceTokenMissing(USECTZeroError):
+    """The RevelaAI gateway's shared internal core credential is not configured."""
+
+
+# Backward-compatible exception alias for callers that imported the old name.
+USECTZeroAdminTokenMissing = USECTZeroServiceTokenMissing
 
 
 class USECTZeroUnavailable(USECTZeroError):
@@ -74,11 +78,6 @@ def _configured_base_url() -> str:
             "automatically from the core web service; no manual URL is required."
         )
     return raw
-
-
-def _admin_token() -> str:
-    """Read the server-side admin token through one configuration boundary."""
-    return os.getenv("USECT_ZERO_ADMIN_TOKEN", "").strip()
 
 
 def _base_url() -> str:
@@ -139,12 +138,14 @@ def request_core(
     api_key: str | None = None,
     admin: bool = False,
     device_token: str | None = None,
+    gateway_scope: str | None = None,
 ) -> CoreReply:
     """Send one allowlisted, bounded request to the configured Go API.
 
-    Caller-supplied Authorization headers are intentionally not accepted. The
-    caller's X-API-Key is forwarded only for the Go core to verify its scope.
-    Admin actions use a separate server-side secret after the native FastAPI admin check.
+    Every first-party request carries the single server-side RevelaAI service
+    credential. First-party AI tools use a bounded gateway scope; optional
+    external developer API keys and enrolled-device tokens remain independent
+    product credentials and are never required from a logged-in RevelaAI user.
     """
     if not is_enabled():
         raise USECTZeroDisabled("USECT-ZERO is disabled by configuration.")
@@ -166,7 +167,16 @@ def request_core(
     if len(raw_body) > MAX_REQUEST_BYTES:
         raise USECTZeroPayloadTooLarge("Request body exceeds the 1 MiB limit.")
 
-    headers = {"Accept": "application/json"}
+    service_token = core_service_token()
+    if not service_token:
+        raise USECTZeroServiceTokenMissing(
+            "The RevelaAI core service credential is not configured on the gateway."
+        )
+
+    headers = {
+        "Accept": "application/json",
+        "X-RevelaAI-Service-Token": service_token,
+    }
     if raw_body:
         headers["Content-Type"] = "application/json"
 
@@ -182,13 +192,14 @@ def request_core(
             raise USECTZeroConfigurationError("Invalid enrolled-device token header.")
         headers["X-Device-Token"] = supplied_device_token
 
-    if admin:
-        admin_token = _admin_token()
-        if not admin_token:
-            raise USECTZeroAdminTokenMissing(
-                "The backend's USECT_ZERO_ADMIN_TOKEN is not configured."
-            )
-        headers["X-Admin-Token"] = admin_token
+    if gateway_scope is not None:
+        allowed_scopes = {
+            "scan:read", "heal:propose", "assemble:propose",
+            "radar:compare", "bridge:propose", "mind:compile",
+        }
+        if gateway_scope not in allowed_scopes:
+            raise USECTZeroConfigurationError("Unsupported first-party gateway tool scope.")
+        headers["X-RevelaAI-Tool-Scope"] = gateway_scope
 
     url = _base_url() + path
     response = None
