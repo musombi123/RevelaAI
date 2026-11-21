@@ -319,8 +319,10 @@ def build_research_plan(
 ) -> dict[str, Any]:
     query_budget = max(3, min(int(query_budget or MAX_QUERIES), MAX_DEEP_QUERIES))
     topic = _topic(query)
-    geo = " ".join(x for x in (location.get("city"), location.get("region"), location.get("country") if location.get("country") != "GLOBAL" else "") if x)
     country = str(location.get("country") or "GLOBAL")
+    country_label = str(location.get("country_name") or country)
+    geo = " ".join(x for x in (location.get("city"), location.get("region"),
+                                country_label if country != "GLOBAL" else "") if x)
     current = bool(time_window or re.search(r"\b(latest|recent|today|now|breaking|strike|happening|current|past \d+ hours?)\b", query, re.I))
     queries: list[str] = []
     def add(value: str):
@@ -332,26 +334,26 @@ def build_research_plan(
     is_university = bool(re.search(r"\b(university|universities|college|lecturer|academic staff|non-teaching)\b", topic, re.I))
     if is_strike and is_university:
         add(f"university staff strike {geo} latest news".strip())
-        add(f"university lecturers academic staff union industrial action {country}".strip())
-        add(f"non-teaching university workers strike announcement {country}".strip())
-        add(f"university management official strike update {country}".strip())
-        add(f"Ministry of Education response university staff strike {country}".strip())
+        add(f"university lecturers academic staff union industrial action {country_label}".strip())
+        add(f"non-teaching university workers strike announcement {country_label}".strip())
+        add(f"university management official strike update {country_label}".strip())
+        add(f"Ministry of Education response university staff strike {country_label}".strip())
         if country in {"KE", "TZ", "UG"}:
             add(f"mgomo wa wafanyakazi wa vyuo vikuu wahadhiri {geo}".strip())
     elif current:
         add(f"{topic} latest news {geo}".strip())
-        add(f"{topic} official announcement statement {country}".strip())
-        add(f"{topic} government institutional update {country}".strip())
+        add(f"{topic} official announcement statement {country_label}".strip())
+        add(f"{topic} government institutional update {country_label}".strip())
         add(f"{topic} local reporting {geo}".strip())
     else:
         add(f"{topic} official sources {geo}".strip())
-        add(f"{topic} independent analysis {country}".strip())
+        add(f"{topic} independent analysis {country_label}".strip())
 
     official_queries = []
     if country == "KE" and is_university:
         official_queries.extend([f"site:*.ac.ke {topic}", f"site:education.go.ke {topic}"])
     elif country != "GLOBAL" and is_university:
-        official_queries.append(f'site:*.edu {topic} "{country}"')
+        official_queries.append(f'site:*.edu {topic} "{country_label}"')
     for value in official_queries:
         add(value)
     return {
