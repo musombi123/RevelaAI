@@ -123,7 +123,7 @@ def test_matched_tool_fails_closed_when_shared_gateway_credential_is_missing(mon
     core_call.assert_not_called()
 
 
-def test_tool_uses_gateway_identity_without_provider_or_admin_token(monkeypatch):
+def test_tool_uses_gateway_identity_without_provider_or_developer_key(monkeypatch):
     monkeypatch.setenv("REVELAAI_CORE_SERVICE_TOKEN", "revelaai-shared-service-key")
     core_call = Mock(return_value=type("Reply", (), {
         "status_code": 200,
@@ -134,7 +134,8 @@ def test_tool_uses_gateway_identity_without_provider_or_admin_token(monkeypatch)
     tools.execute_tool("scan")
 
     assert core_call.call_args.kwargs["admin"] is False
-    assert core_call.call_args.kwargs["api_key"] == "revelaai-shared-service-key"
+    assert core_call.call_args.kwargs["api_key"] is None
+    assert core_call.call_args.kwargs["gateway_scope"] == "scan:read"
 
 
 def test_primary_brain_does_not_invoke_model_when_required_tool_is_unavailable(monkeypatch):
