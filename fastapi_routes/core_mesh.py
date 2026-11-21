@@ -842,6 +842,7 @@ async def core_mesh_tool_activate_api(name: str, version: str, artifact_hash: st
             version,
             artifact_hash,
             owner_approval_required=owner_approval_required,
+            actor_user_id=user_id,
         )
     except GenesisToolRegistryError as exc:
         return _tool_registry_error(exc)
@@ -865,7 +866,6 @@ async def core_mesh_tool_confirm_api(name: str, version: str, artifact_hash: str
             {"status": "error", "error": {"code": "invalid_json", "message": "Confirmation requires the exact tool arguments."}},
             status_code=400,
         )
-    action_approval = os.getenv("GENESIS_ACTION_APPROVAL_TOKEN", "").strip()
     try:
         result = await run_in_threadpool(
             confirm_tier2_action,
@@ -873,7 +873,7 @@ async def core_mesh_tool_confirm_api(name: str, version: str, artifact_hash: str
             version,
             artifact_hash,
             body["arguments"],
-            action_approval_token=action_approval,
+            actor_user_id=user_id,
         )
     except GenesisToolRegistryError as exc:
         return _tool_registry_error(exc)
@@ -926,6 +926,7 @@ async def core_mesh_tool_rollback_api(name: str, request: Request):
             version,
             artifact_hash,
             owner_approval_required=owner_approval_required,
+            actor_user_id=user_id,
         )
     except GenesisToolRegistryError as exc:
         return _tool_registry_error(exc)
