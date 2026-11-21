@@ -68,7 +68,7 @@ _STOP = {
     "last", "hours", "hour", "days", "day", "week", "weeks", "month", "months",
     "the", "a", "an", "is", "are", "was", "were", "in", "on", "at", "for", "of",
     "to", "and", "or", "with", "around", "near", "nearby", "my", "area", "happening",
-    "wa", "na", "ya",
+    "wa", "na", "ya", "katika", "zilizopita",
 }
 _RELATIVE_LOCATION = re.compile(r"\b(?:around me|near me|nearby|in my area|where i am|my location)\b", re.I)
 _GEO_DEPENDENT_QUERY = re.compile(
@@ -82,6 +82,10 @@ _GLOBAL_SCOPE_QUERY = re.compile(r"\b(?:global(?:ly)?|worldwide|international(?:
 _TIME_WINDOW = re.compile(r"\b(?:over\s+the\s+|during\s+the\s+|within\s+the\s+|in\s+the\s+)?(?:last|past|previous)\s+(\d{1,3})\s+(hours?|hrs?|days?|weeks?)\b", re.I)
 _SHORT_TIME_WINDOW = re.compile(
     r"\b(?:last|past|previous)\s+(?:(?:a|an|one)\s+)?(hour|day|week|month)\b",
+    re.I,
+)
+_SWAHILI_TIME_WINDOW = re.compile(
+    r"\b(\d{1,3})\s*(saa|masaa|siku|wiki|mwezi)\s*(?:zilizopita)?\b",
     re.I,
 )
 _CUSTOM_DATE_RANGE = re.compile(
@@ -366,6 +370,16 @@ def parse_time_window(query: str, explicit: str | None = None, timezone_name: st
             unit = m.group(2)
             hours = amount * (24 if unit.startswith("d") else 168 if unit.startswith("w") else 1)
     if hours is None:
+        swahili = _SWAHILI_TIME_WINDOW.search(value)
+        if swahili:
+            amount = int(swahili.group(1))
+            unit = swahili.group(2).lower()
+            hours = amount * (
+                24 if unit == "siku" else
+                168 if unit == "wiki" else
+                720 if unit == "mwezi" else 1
+            )
+    if hours is None:
         m = _TIME_WINDOW.search(value)
         if m:
             amount = int(m.group(1))
@@ -444,6 +458,12 @@ def _topic(query: str) -> str:
         (r"\bmgomo\b", "strike"),
     ):
         text = re.sub(pattern, replacement, text, flags=re.I)
+    text = re.sub(
+        r"\b\d{1,3}\s*(?:saa|masaa|siku|wiki|mwezi)\s*(?:zilizopita)?\b",
+        " ",
+        text,
+        flags=re.I,
+    )
     text = re.sub(r"\b(?:over\s+the\s+|during\s+the\s+|within\s+the\s+)?(?:last|past|previous)\s+\d+\s+(?:hours?|hrs?|days?|weeks?)\b", " ", text, flags=re.I)
     text = re.sub(r"\b(?:research|investigate|search|find|look up|deep research|latest|current|today|now|around me|near me)\b", " ", text, flags=re.I)
     text = re.sub(r"\s+", " ", text).strip(" .?!,:;")
