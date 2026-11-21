@@ -24,7 +24,11 @@ from services.memory_store import _record_messages, memories
 from fastapi_routes.auth import authenticate_identity
 from fastapi_routes.platform_hubs import load_authoritative_user_context
 from services.revenue_entitlements import check_entitlement
-from services.user_preferences import build_user_preferences_context, is_user_memory_enabled
+from services.user_preferences import (
+    build_user_preferences_context,
+    get_user_research_location,
+    is_user_memory_enabled,
+)
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
 logger = logging.getLogger("revelaai.chat")
@@ -147,6 +151,41 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
         )
 
     started_at = time.monotonic()
+    selected_location = (
+        payload.get("researchLocation")
+        or payload.get("research_location")
+        or payload.get("locationContext")
+        or payload.get("location_context")
+    )
+    if not isinstance(selected_location, (dict, str)):
+        selected_location = get_user_research_location(user_id) if user_id else None
+    if isinstance(selected_location, str):
+        selected_location = {"label": selected_location[:240], "source": "request_selection", "confidence": "high"}
+    if isinstance(selected_location, dict):
+        selected_location = {
+            key: value for key, value in selected_location.items()
+            if key in {
+                "label", "city", "locality", "region", "county", "state", "province",
+                "country", "country_code", "timezone", "source", "confidence",
+                "permission_granted", "latitude", "longitude", "accuracy_m",
+            }
+        }
+        if not (
+            selected_location.get("permission_granted") is True
+            and selected_location.get("source") == "browser_permission"
+        ):
+            for key in ("latitude", "longitude", "accuracy_m"):
+                selected_location.pop(key, None)
+            selected_location["permission_granted"] = False
+    else:
+        selected_location = None
+    research_timezone = str(
+        (selected_location or {}).get("timezone")
+        or payload.get("timezone")
+        or headers.get("x-timezone")
+        or ""
+    ).strip()[:80]
+
     context = payload.get("context") if isinstance(payload.get("context"), list) else []
     session_id = str(payload.get("sessionId") or payload.get("conversationId") or "default")[:128]
     requested_hub = payload.get("hub") or payload.get("domain") or "auto"
@@ -247,6 +286,8 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
             result = legend_result or process_message(
                 message=message, context=prepared_context, intent=intent,
                 session_id=session_id, user_id=user_id,
+                research_location=selected_location,
+                research_timezone=research_timezone,
                 allow_genesis_tools=allow_genesis_tools,
                 allow_automation_tools=allow_automation_tools,
                 authorization=headers.get("authorization", ""),
