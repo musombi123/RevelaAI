@@ -1157,6 +1157,8 @@ def process_message(
     allow_automation_tools: bool = False,
     authorization: str = "",
     request_id: str = "",
+    research_location: dict | str | None = None,
+    research_timezone: str = "",
 ) -> dict:
     """
     Execute the RevelaAI intelligence pipeline.
@@ -1400,6 +1402,8 @@ def process_message(
                 user_id=user_id,
                 country=country,
                 language=language,
+                research_location=research_location,
+                research_timezone=research_timezone,
             )
         )
         mark_core_usage("orchestrator", "process_prompt", "success")
@@ -2106,7 +2110,9 @@ def process_message(
             if is_gateway_tool(name):
                 general_outcomes.append(
                     dispatch_gemini_tool(
-                        name, arguments, user_id=user_id, authorization=authorization, request_id=request_id
+                        name, arguments, user_id=user_id, authorization=authorization,
+                        request_id=request_id, research_location=research_location,
+                        research_timezone=research_timezone,
                     )
                 )
             elif name.startswith("genesis_"):
