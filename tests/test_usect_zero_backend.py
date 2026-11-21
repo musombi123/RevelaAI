@@ -89,6 +89,46 @@ def test_admin_approval_uses_internal_admin_channel(monkeypatch, test_client):
     assert json.loads(observed["body"])["confirmation"] == "ISSUE_KEY"
 
 
+def test_logged_in_revelacode_user_uses_gateway_scope_without_core_token(monkeypatch, test_client):
+    monkeypatch.setattr(routes, "resolve_revelacode_user", lambda _authorization: ("user-77", None))
+    observed = {}
+
+    def fake_core(method, path, **kwargs):
+        observed.update(method=method, path=path, **kwargs)
+        return client.CoreReply(200, {"read_only": True})
+
+    monkeypatch.setattr(routes, "request_core", fake_core)
+    response = test_client.get(
+        "/api/usect-zero/scan",
+        headers={"Authorization": "Bearer existing-revelacode-session"},
+    )
+
+    assert response.status_code == 200
+    assert observed["path"] == "/v1/scan"
+    assert observed["gateway_scope"] == "scan:read"
+    assert observed["api_key"] is None
+    assert observed["admin"] is False
+    assert "Authorization" not in observed
+
+
+def test_zero_first_party_route_rejects_missing_login(monkeypatch, test_client):
+    denied = JSONResponse(
+        {"status": "error", "code": "authentication_required"},
+        status_code=401,
+    )
+    monkeypatch.setattr(routes, "resolve_revelacode_user", lambda _authorization: (None, denied))
+    monkeypatch.setattr(
+        routes,
+        "request_core",
+        lambda *args, **kwargs: pytest.fail("core must not be called without a RevelaCode login"),
+    )
+
+    response = test_client.get("/api/usect-zero/scan")
+
+    assert response.status_code == 401
+    assert response.json()["code"] == "authentication_required"
+
+
 def test_scoped_api_key_is_forwarded_but_bearer_token_is_not(monkeypatch, test_client):
     monkeypatch.setattr(routes, "request_core", lambda *args, **kwargs: client.CoreReply(200, {"read_only": True}))
     observed = {}
