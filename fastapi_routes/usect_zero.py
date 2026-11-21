@@ -21,7 +21,7 @@ from fastapi_routes.auth import resolve_revelacode_user
 from services.usect_zero_client import (
     MAX_REQUEST_BYTES,
     CoreReply,
-    USECTZeroAdminTokenMissing,
+    USECTZeroServiceTokenMissing,
     USECTZeroConfigurationError,
     USECTZeroDisabled,
     USECTZeroError,
@@ -137,10 +137,10 @@ def _proxy(
             "USECT-ZERO is not enabled for this backend deployment.",
             503,
         )
-    except USECTZeroAdminTokenMissing:
+    except USECTZeroServiceTokenMissing:
         return _error(
-            "usect_zero_admin_not_configured",
-            "Administrative integration is not configured on this backend.",
+            "revelaai_core_service_token_missing",
+            "The shared RevelaAI core credential is not configured on this backend.",
             503,
         )
     except USECTZeroPayloadTooLarge:
@@ -225,10 +225,10 @@ def _health_proxy(request_like):
             "USECT-ZERO is not enabled for this backend deployment.",
             503,
         )
-    except USECTZeroAdminTokenMissing:
+    except USECTZeroServiceTokenMissing:
         return _error(
-            "usect_zero_admin_not_configured",
-            "Administrative integration is not configured on this backend.",
+            "revelaai_core_service_token_missing",
+            "The shared RevelaAI core credential is not configured on this backend.",
             503,
         )
     except USECTZeroPayloadTooLarge:
