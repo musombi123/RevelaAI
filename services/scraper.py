@@ -22,20 +22,21 @@ import json
 import logging
 import os
 import re
+import socket
 import threading
 import time
+import urllib.robotparser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, quote_plus, urlparse
+from urllib.parse import quote, quote_plus, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 import ipaddress
-from urllib.parse import quote, quote_plus, urlparse
 
 LOGGER = logging.getLogger(__name__)
 
@@ -62,6 +63,14 @@ MAX_CONTENT_CHARS = max(
     1200,
     int(os.getenv("REVELAAI_WEB_MAX_CHARS", "7000")),
 )
+
+MAX_FETCH_BYTES = max(
+    32_768,
+    min(int(os.getenv("REVELAAI_WEB_MAX_BYTES", str(2 * 1024 * 1024))), 8 * 1024 * 1024),
+)
+MAX_REDIRECTS = max(0, min(int(os.getenv("REVELAAI_WEB_MAX_REDIRECTS", "4")), 8))
+ROBOTS_CACHE_TTL = max(60, min(int(os.getenv("REVELAAI_ROBOTS_CACHE_TTL", "21600")), 86400))
+_ROBOTS_CACHE: dict[str, tuple[float, bool]] = {}
 
 NORMAL_TTL = max(
     0,
@@ -422,18 +431,21 @@ def fetch(
         return ""
 
     try:
-        response = _session().get(
+        response = _safe_public_fetch(
             target,
-            timeout=timeout or TIMEOUT,
-            allow_redirects=True,
+            timeout=timeout,
+            allowed_content_types=(
+                "text/html", "application/xhtml+xml", "application/xml",
+                "text/xml", "text/plain", "application/json",
+                "application/ld+json", "application/rss+xml", "application/atom+xml",
+            ),
         )
+        try:
+            return response.text
+        finally:
+            response.close()
 
-        if response.status_code >= 400:
-            return ""
-
-        return response.text
-
-    except requests.RequestException as exc:
+    except (requests.RequestException, ValueError) as exc:
         LOGGER.info(
             "Live fetch failed for %s: %s",
             target,
@@ -578,8 +590,17 @@ def _is_safe_public_url(
                 )
 
         except ValueError:
-            # Normal public hostname.
-            pass
+            # Hostnames are resolved and every returned address must be globally
+            # routable. This rejects private DNS answers as well as literal IPs.
+            try:
+                addresses = {
+                    ipaddress.ip_address(info[4][0].split("%", 1)[0])
+                    for info in socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+                }
+            except (OSError, ValueError, IndexError):
+                return (False, "hostname_resolution_failed")
+            if not addresses or any(not address.is_global for address in addresses):
+                return (False, "hostname_resolves_to_non_public_address")
 
         blocked_hosts = {
             "localhost",
@@ -594,6 +615,8 @@ def _is_safe_public_url(
                 "localhost_not_allowed",
             )
 
+        if hostname.endswith((".localhost", ".local", ".internal", ".test")):
+            return (False, "non_public_hostname")
         return (
             True,
             None,
@@ -604,6 +627,160 @@ def _is_safe_public_url(
             False,
             "invalid_url",
         )
+
+
+def _safe_public_fetch(
+    url: str,
+    *,
+    timeout: int | None = None,
+    max_bytes: int | None = None,
+    allowed_content_types: tuple[str, ...] | None = None,
+) -> requests.Response:
+    """Fetch a public URL with DNS/redirect checks, a byte ceiling and MIME checks."""
+    target = str(url or "").strip()
+    byte_limit = max_bytes or MAX_FETCH_BYTES
+    for redirect_count in range(MAX_REDIRECTS + 1):
+        safe, reason = _is_safe_public_url(target)
+        if not safe:
+            raise ValueError(f"unsafe_url:{reason}")
+        response = _session().get(
+            target,
+            timeout=timeout or TIMEOUT,
+            allow_redirects=False,
+            stream=True,
+        )
+        if response.status_code in {301, 302, 303, 307, 308}:
+            location = str(response.headers.get("Location") or "").strip()
+            response.close()
+            if not location or redirect_count >= MAX_REDIRECTS:
+                raise ValueError("redirect_limit_or_missing_location")
+            target = urljoin(target, location)
+            continue
+        if response.status_code >= 400:
+            status = response.status_code
+            response.close()
+            raise requests.HTTPError(f"HTTP {status} while fetching public source", response=response)
+        content_type = str(response.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if allowed_content_types and not any(
+            content_type == item or content_type.startswith(item.rstrip("*"))
+            for item in allowed_content_types
+        ):
+            response.close()
+            raise ValueError(f"unsupported_content_type:{content_type or 'missing'}")
+        declared_size = response.headers.get("Content-Length")
+        try:
+            if declared_size and int(declared_size) > byte_limit:
+                response.close()
+                raise ValueError("response_too_large")
+        except (TypeError, ValueError):
+            if declared_size and str(declared_size).isdigit() and int(declared_size) > byte_limit:
+                response.close()
+                raise ValueError("response_too_large")
+        data = bytearray()
+        try:
+            for chunk in response.iter_content(chunk_size=16_384):
+                if not chunk:
+                    continue
+                data.extend(chunk)
+                if len(data) > byte_limit:
+                    response.close()
+                    raise ValueError("response_too_large")
+        except Exception:
+            response.close()
+            raise
+        response._content = bytes(data)
+        response._content_consumed = True
+        response.url = target
+        return response
+    raise ValueError("redirect_limit_exceeded")
+
+
+def _robots_allowed(url: str) -> bool:
+    """Consult and cache the site's robots.txt policy before page extraction."""
+    try:
+        parsed = urlparse(url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        now = time.time()
+        with _LOCK:
+            cached = _ROBOTS_CACHE.get(origin)
+            if cached and now - cached[0] <= ROBOTS_CACHE_TTL:
+                return cached[1]
+        robots_url = origin + "/robots.txt"
+        try:
+            response = _safe_public_fetch(
+                robots_url,
+                timeout=5,
+                max_bytes=128_000,
+                allowed_content_types=("text/plain", "application/octet-stream"),
+            )
+            lines = response.text.splitlines()
+            response.close()
+            parser = urllib.robotparser.RobotFileParser()
+            parser.set_url(robots_url)
+            parser.parse(lines)
+            allowed = bool(parser.can_fetch(USER_AGENT, url))
+        except requests.HTTPError as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            # A missing robots file is permitted; forbidden/unreachable policy
+            # endpoints fail closed rather than bypassing an access restriction.
+            allowed = status == 404
+        except Exception:
+            allowed = False
+        with _LOCK:
+            _ROBOTS_CACHE[origin] = (now, allowed)
+        return allowed
+    except Exception:
+        return False
+
+
+def _render_javascript_page(url: str) -> str:
+    """Optional Playwright extraction for public JS pages; disabled unless explicitly enabled."""
+    if str(os.getenv("REVELAAI_PLAYWRIGHT_ENABLED", "")).strip().lower() not in {"1", "true", "yes", "on"}:
+        return ""
+    safe, _reason = _is_safe_public_url(url)
+    if not safe or not _robots_allowed(url):
+        return ""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        LOGGER.info("Playwright extraction requested but playwright is not installed")
+        return ""
+    browser = None
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(
+                user_agent=USER_AGENT,
+                java_script_enabled=True,
+                accept_downloads=False,
+            )
+            page = context.new_page()
+            def guard_route(route):
+                request_url = route.request.url
+                parsed = urlparse(request_url)
+                if parsed.scheme not in {"http", "https"}:
+                    route.abort()
+                    return
+                allowed, _ = _is_safe_public_url(request_url)
+                if allowed:
+                    route.continue_()
+                else:
+                    route.abort()
+            page.route("**/*", guard_route)
+            page.goto(url, wait_until="domcontentloaded", timeout=15_000)
+            page.wait_for_timeout(900)
+            html = page.content()
+            context.close()
+            return html[:MAX_FETCH_BYTES]
+    except Exception as exc:
+        LOGGER.info("JavaScript page extraction failed | error_type=%s", type(exc).__name__)
+        return ""
+    finally:
+        try:
+            if browser:
+                browser.close()
+        except Exception:
+            pass
 
 
 def _extract_direct_response_content(
@@ -841,20 +1018,19 @@ def fetch_url_source(
 
     try:
 
-        response = _session().get(
+        response = _safe_public_fetch(
             target,
-            timeout=timeout or TIMEOUT,
-            allow_redirects=True,
+            timeout=timeout,
+            allowed_content_types=(
+                "text/html", "application/xhtml+xml", "application/xml",
+                "text/xml", "text/plain", "application/json",
+                "application/ld+json", "application/rss+xml", "application/atom+xml",
+            ),
         )
-
-        response.raise_for_status()
-
-        result = (
-            _extract_direct_response_content(
-                response,
-                target,
-            )
-        )
+        try:
+            result = _extract_direct_response_content(response, response.url or target)
+        finally:
+            response.close()
 
         result[
             "retrieved_at"
@@ -870,12 +1046,12 @@ def fetch_url_source(
 
         return result
 
-    except requests.RequestException as exc:
+    except (requests.RequestException, ValueError) as exc:
 
         LOGGER.info(
             "Direct URL retrieval failed for %s: %s",
             target,
-            exc,
+            type(exc).__name__,
         )
 
         return {
@@ -1042,7 +1218,14 @@ def extract_paragraphs(
     output: list[str] = []
     total = 0
 
-    for node in soup.find_all("p"):
+    content_root = (
+        soup.find("article")
+        or soup.find("main")
+        or soup.find(attrs={"role": re.compile(r"^main$", re.I)})
+        or soup.body
+        or soup
+    )
+    for node in content_root.find_all("p"):
         text = clean_text(
             node.get_text(
                 " ",
@@ -1094,49 +1277,104 @@ def extract_page(
     url: str,
     html: str,
 ) -> dict:
-    soup = BeautifulSoup(
-        html,
-        "html.parser",
-    )
-
+    """Extract article text and provenance metadata without inferring missing dates."""
+    soup = BeautifulSoup(html or "", "html.parser")
     title = clean_text(
-        soup.title.get_text(
-            " ",
-            strip=True,
-        )
-        if soup.title
-        else ""
+        soup.title.get_text(" ", strip=True) if soup.title else ""
     )
 
-    description = ""
+    def meta_value(*selectors: tuple[str, str]) -> str:
+        for attribute, key in selectors:
+            tag = soup.find("meta", attrs={attribute: re.compile(rf"^{re.escape(key)}$", re.I)})
+            if tag and tag.get("content"):
+                value = clean_text(tag.get("content"))
+                if value:
+                    return value
+        return ""
 
-    meta = soup.find(
-        "meta",
-        attrs={
-            "name": re.compile(
-                r"^description$",
-                re.I,
-            )
-        },
+    description = meta_value(("name", "description"), ("property", "og:description"))
+    published_at = meta_value(
+        ("property", "article:published_time"), ("property", "og:published_time"),
+        ("name", "datePublished"), ("name", "pubdate"), ("name", "publishdate"),
+        ("name", "parsely-pub-date"), ("name", "DC.date.issued"),
     )
+    updated_at = meta_value(
+        ("property", "article:modified_time"), ("property", "og:updated_time"),
+        ("name", "dateModified"), ("name", "lastmod"),
+    )
+    author = meta_value(("name", "author"), ("property", "article:author"), ("name", "byl"))
+    publisher = meta_value(("property", "og:site_name"), ("name", "publisher"))
 
-    if meta:
-        description = clean_text(
-            meta.get(
-                "content",
-                "",
-            )
-        )
+    jsonld: list[dict[str, Any]] = []
+    for script in soup.find_all("script", attrs={"type": re.compile(r"application/ld\+json", re.I)}):
+        raw = script.string or script.get_text(" ", strip=True)
+        if not raw:
+            continue
+        try:
+            decoded = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        stack = decoded if isinstance(decoded, list) else [decoded]
+        while stack:
+            item = stack.pop(0)
+            if not isinstance(item, dict):
+                continue
+            jsonld.append(item)
+            graph = item.get("@graph")
+            if isinstance(graph, list):
+                stack.extend(graph)
+    for item in jsonld:
+        item_title = item.get("headline") or item.get("name")
+        if item_title and not title:
+            title = clean_text(item_title)
+        if not published_at:
+            published_at = str(item.get("datePublished") or item.get("dateCreated") or "")
+        if not updated_at:
+            updated_at = str(item.get("dateModified") or "")
+        if not author:
+            raw_author = item.get("author")
+            if isinstance(raw_author, list):
+                raw_author = raw_author[0] if raw_author else None
+            if isinstance(raw_author, dict):
+                author = clean_text(raw_author.get("name") or "")
+            elif isinstance(raw_author, str):
+                author = clean_text(raw_author)
+        if not publisher:
+            raw_publisher = item.get("publisher")
+            if isinstance(raw_publisher, list):
+                raw_publisher = raw_publisher[0] if raw_publisher else None
+            if isinstance(raw_publisher, dict):
+                publisher = clean_text(raw_publisher.get("name") or "")
+            elif isinstance(raw_publisher, str):
+                publisher = clean_text(raw_publisher)
 
+    canonical_tag = soup.find("link", attrs={"rel": re.compile(r"\bcanonical\b", re.I)})
+    canonical_url = urljoin(url, str(canonical_tag.get("href") or "")) if canonical_tag else url
+    content_root = (
+        soup.find("article")
+        or soup.find("main")
+        or soup.find(attrs={"role": re.compile(r"^main$", re.I)})
+        or soup.body
+        or soup
+    )
+    headings = [
+        clean_text(node.get_text(" ", strip=True))
+        for node in content_root.find_all(["h1", "h2", "h3"])
+        if clean_text(node.get_text(" ", strip=True))
+    ][:30]
     paragraphs = extract_paragraphs(html)
-
     return {
         "title": title,
         "description": description,
-        "content": clean_text(
-            " ".join(paragraphs)
-        ),
+        "content": clean_text(" ".join(paragraphs)),
+        "headings": headings,
         "url": url,
+        "canonical_url": canonical_url,
+        "published": published_at or None,
+        "published_at": published_at or None,
+        "updated_at": updated_at or None,
+        "author": author or None,
+        "publisher": publisher or None,
     }
 
 
@@ -1468,8 +1706,14 @@ def _enrich(source: dict) -> dict:
         result["retrieved"] = False
         return result
 
-    html = fetch(url)
+    if not _robots_allowed(url):
+        result["retrieved"] = False
+        result["extraction_status"] = "robots_disallowed"
+        return result
 
+    html = fetch(url)
+    if not html:
+        html = _render_javascript_page(url)
     if not html:
         result["retrieved"] = False
         return result
@@ -1493,15 +1737,12 @@ def _enrich(source: dict) -> dict:
             )
         )
 
-        result["content"] = page.get(
-            "content",
-            "",
-        )
+        result["content"] = page.get("content", "")
+        for field in ("canonical_url", "published", "published_at", "updated_at", "author", "publisher", "headings"):
+            if page.get(field):
+                result[field] = page[field]
 
-        result["retrieved"] = bool(
-            result.get("content")
-            or result.get("snippet")
-        )
+        result["retrieved"] = bool(result.get("content") or result.get("snippet"))
 
     except Exception:
         result["retrieved"] = False
@@ -1598,6 +1839,11 @@ class LiveWebResearcher:
         *,
         realtime: bool | None = None,
         force_refresh: bool = False,
+        location: dict | str | None = None,
+        country: str | None = None,
+        timezone_name: str | None = None,
+        time_window: str | None = None,
+        depth: str | int | None = None,
     ) -> dict:
         query = normalize_query(query)
 
@@ -1633,6 +1879,23 @@ class LiveWebResearcher:
             if realtime is None
             else bool(realtime)
         )
+
+        # Use the multi-provider research orchestrator by default. It reuses
+        # this module's extraction methods and the existing cache, but scopes
+        # cache entries and result ranking to location and date constraints.
+        if str(os.getenv("REVELAAI_DEEP_RESEARCH_ENABLED", "true")).strip().lower() not in {"0", "false", "no", "off"}:
+            from services.deep_research import run_deep_research
+            return run_deep_research(
+                query,
+                limit=limit,
+                realtime=realtime_mode,
+                force_refresh=force_refresh,
+                location=location,
+                country=country,
+                timezone_name=timezone_name,
+                time_window=time_window,
+                depth=depth,
+            )
 
         news = is_news_query(query)
 
@@ -1873,12 +2136,22 @@ def scrape_knowledge(
     *,
     realtime: bool | None = None,
     force_refresh: bool = False,
+    location: dict | str | None = None,
+    country: str | None = None,
+    timezone_name: str | None = None,
+    time_window: str | None = None,
+    depth: str | int | None = None,
 ) -> list[dict]:
     result = _RESEARCHER.search(
         query,
         limit=limit,
         realtime=realtime,
         force_refresh=force_refresh,
+        location=location,
+        country=country,
+        timezone_name=timezone_name,
+        time_window=time_window,
+        depth=depth,
     )
 
     output: list[dict] = []
@@ -1940,12 +2213,22 @@ def get_live_research(
     *,
     realtime: bool | None = None,
     force_refresh: bool = False,
+    location: dict | str | None = None,
+    country: str | None = None,
+    timezone_name: str | None = None,
+    time_window: str | None = None,
+    depth: str | int | None = None,
 ) -> dict:
     return _RESEARCHER.search(
         query,
         limit=limit,
         realtime=realtime,
         force_refresh=force_refresh,
+        location=location,
+        country=country,
+        timezone_name=timezone_name,
+        time_window=time_window,
+        depth=depth,
     )
 
 
