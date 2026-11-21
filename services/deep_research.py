@@ -85,7 +85,7 @@ _SHORT_TIME_WINDOW = re.compile(
     re.I,
 )
 _SWAHILI_TIME_WINDOW = re.compile(
-    r"\b(\d{1,3})\s*(saa|masaa|siku|wiki|mwezi)\s*(?:zilizopita)?\b",
+    r"\b(?:(\d{1,3})\s*(saa|masaa|siku|wiki|mwezi)|(saa|masaa|siku|wiki|mwezi)\s*(\d{1,3}))\s*(?:zilizopita)?\b",
     re.I,
 )
 _CUSTOM_DATE_RANGE = re.compile(
@@ -372,8 +372,8 @@ def parse_time_window(query: str, explicit: str | None = None, timezone_name: st
     if hours is None:
         swahili = _SWAHILI_TIME_WINDOW.search(value)
         if swahili:
-            amount = int(swahili.group(1))
-            unit = swahili.group(2).lower()
+            amount = int(swahili.group(1) or swahili.group(4))
+            unit = (swahili.group(2) or swahili.group(3)).lower()
             hours = amount * (
                 24 if unit == "siku" else
                 168 if unit == "wiki" else
@@ -459,7 +459,7 @@ def _topic(query: str) -> str:
     ):
         text = re.sub(pattern, replacement, text, flags=re.I)
     text = re.sub(
-        r"\b\d{1,3}\s*(?:saa|masaa|siku|wiki|mwezi)\s*(?:zilizopita)?\b",
+        r"\b(?:(?:\d{1,3})\s*(?:saa|masaa|siku|wiki|mwezi)|(?:saa|masaa|siku|wiki|mwezi)\s*\d{1,3})\s*(?:zilizopita)?\b",
         " ",
         text,
         flags=re.I,
