@@ -305,3 +305,78 @@ def test_core_mesh_operator_allowlist_uses_exact_user_ids(monkeypatch):
     assert core_mesh.core_mesh_operator_allowed("operator-2") is True
     assert core_mesh.core_mesh_operator_allowed("operator-2x") is False
     assert core_mesh.core_mesh_operator_allowed("") is False
+
+
+
+def _mesh_probe_payloads(registry):
+    def fake_safe_fetch(_base, path, *, headers=None):
+        if path == "/v1/genesis/health":
+            return {"status": "ok", "signing_key_configured": True}
+        if path == "/v1/genesis/status":
+            return {"status": "ok", "guardian": {"ready": True}}
+        if path == "/v1/genesis/tools":
+            return {"status": "ok", "count": 0, "tools": []}
+        if path == "/v1/genesis/registry/tools":
+            return registry
+        if path in {"/v1/health", "/v1/mind/health"}:
+            return {"status": "ok", "reachable": True}
+        if path in {"/v1/zero/status", "/v1/mind/metrics", "/v1/mind/evolutions", "/v1/mind/learning"}:
+            return {"status": "ok", "reachable": True}
+        raise AssertionError(f"Unexpected Core Mesh probe: {path}")
+
+    return fake_safe_fetch
+
+
+def test_genesis_registry_failure_reports_active_tool_count_as_unknown(monkeypatch):
+    monkeypatch.setattr(core_mesh, "_safe_fetch", _mesh_probe_payloads({
+        "status": "unavailable",
+        "reachable": False,
+        "reason": "upstream_http_503",
+    }))
+
+    snapshot = core_mesh._dashboard_snapshot()
+    genesis = snapshot["cores"]["one"]
+    configuration = snapshot["configuration"]
+
+    assert genesis["signed_tool_registry_available"] is False
+    assert genesis["signed_tool_registry_ready"] is False
+    assert genesis["signed_tool_registry_status"] == "unavailable"
+    assert genesis["signed_tool_registry_failure_reason"] == "upstream_http_503"
+    assert genesis["active_signed_tools_count"] is None
+    assert configuration["active_signed_tools_count"] is None
+    assert configuration["genesis_signed_tools_ready_to_dispatch"] is False
+
+
+def test_reachable_empty_genesis_registry_reports_zero_not_unknown(monkeypatch):
+    monkeypatch.setattr(core_mesh, "_safe_fetch", _mesh_probe_payloads({
+        "tools": [],
+        "count": 0,
+    }))
+
+    snapshot = core_mesh._dashboard_snapshot()
+    genesis = snapshot["cores"]["one"]
+
+    assert genesis["signed_tool_registry_available"] is True
+    assert genesis["signed_tool_registry_ready"] is True
+    assert genesis["signed_tool_registry_status"] == "ready"
+    assert genesis["active_signed_tools_count"] == 0
+    assert snapshot["configuration"]["active_signed_tools_count"] == 0
+    assert snapshot["configuration"]["genesis_signed_tools_ready_to_dispatch"] is False
+
+
+def test_reachable_registry_with_one_active_signed_tool_reports_dispatch_readiness(monkeypatch):
+    monkeypatch.setenv("GENESIS_ORCHESTRATOR_TOOLS_ENABLED", "true")
+    monkeypatch.setattr(core_mesh, "_safe_fetch", _mesh_probe_payloads({
+        "tools": [
+            {"name": "sample_tool", "active": True},
+            {"name": "inactive_tool", "active": False},
+        ],
+        "count": 2,
+    }))
+
+    snapshot = core_mesh._dashboard_snapshot()
+    genesis = snapshot["cores"]["one"]
+
+    assert genesis["signed_tool_registry_ready"] is True
+    assert genesis["active_signed_tools_count"] == 1
+    assert snapshot["configuration"]["genesis_signed_tools_ready_to_dispatch"] is True
