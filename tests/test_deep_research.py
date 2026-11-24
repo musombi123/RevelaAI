@@ -257,7 +257,7 @@ def test_deep_research_expands_after_historical_results_and_inspects_sources(mon
                     "url": "https://ku.ac.ke/news/staff-strike",
                     "snippet": "University staff union strike update and management response",
                     "published_at": recent_date,
-                    "provider": "brave_news",
+                    "provider": "tavily_news",
                     "country": "GLOBAL",
                 },
                 {
@@ -271,7 +271,7 @@ def test_deep_research_expands_after_historical_results_and_inspects_sources(mon
             ],
             [],
             [
-                {"query": queries[0], "provider": "brave_news"},
+                {"query": queries[0], "provider": "tavily_news"},
                 {"query": queries[-1], "provider": "gdelt"},
             ],
         )
@@ -347,8 +347,8 @@ def test_gemini_research_tool_calls_the_same_production_scraper(monkeypatch):
             "source_count": 1,
             "inspected_source_count": 1,
             "independent_domain_count": 1,
-            "providers_used": ["brave_news"],
-            "queries_executed": [{"query": "university strike", "provider": "brave"}],
+            "providers_used": ["tavily_news"],
+            "queries_executed": [{"query": "university strike", "provider": "tavily"}],
         }
 
     monkeypatch.setattr(scraper, "get_live_research", fake_search)
@@ -529,13 +529,13 @@ def test_partial_provider_failures_are_reported_with_surviving_evidence(monkeypa
         "url": "https://ku.ac.ke/news/strike",
         "snippet": "University staff strike in Kenya",
         "published_at": published,
-        "provider": "brave_news",
+        "provider": "tavily_news",
         "country": "GLOBAL",
     }
 
     def fake_batch(queries, **kwargs):
         return [source], [{"provider": "serpapi", "query": queries[0], "code": "provider_http_error"}], [
-            {"query": queries[0], "provider": "brave"},
+            {"query": queries[0], "provider": "tavily"},
             {"query": queries[0], "provider": "serpapi"},
         ]
 
@@ -637,37 +637,6 @@ def test_gdelt_seen_timestamp_is_not_misclassified_as_publication_date(monkeypat
     assert keep is False
 
 
-def test_brave_news_adapter_reads_dedicated_news_result_payload(monkeypatch):
-    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "test-key")
-    response = Mock()
-    response.json.return_value = {
-        "type": "news",
-        "results": [{
-            "title": "University staff strike enters second day",
-            "url": "https://news.example.org/university-strike",
-            "description": "Staff union says action continues.",
-            "age": "2 hours ago",
-            "page_age": "2026-11-21T08:00:00Z",
-            "meta_url": {"hostname": "news.example.org"},
-        }]
-    }
-    monkeypatch.setattr(research, "_request", lambda *args, **kwargs: response)
-    results = research._brave("university staff strike", "KE", True, 5, "pd")
-    assert len(results) == 1
-    assert results[0]["provider"] == "brave_news"
-    assert results[0]["published_at"] is None
-    assert results[0]["updated_at"] is None
-    assert results[0]["provider_page_age"] == "2026-11-21T08:00:00Z"
-    status, keep = research._window_status(
-        results[0],
-        research.parse_time_window("past 24 hours"),
-        research._now(),
-    )
-    assert status == "date_unknown_excluded"
-    assert keep is False
-    assert results[0]["source"] == "news.example.org"
-
-
 def test_retired_bing_rest_api_is_not_enabled_by_legacy_key_alone(monkeypatch):
     monkeypatch.setenv("BING_SEARCH_API_KEY", "old-key")
     monkeypatch.setenv("AZURE_BING_SEARCH_KEY", "old-key")
@@ -712,7 +681,7 @@ def test_deep_mode_increases_query_budget_and_page_inspection_budget(monkeypatch
             "url": f"https://publisher{i}.example.org/strike/{i}",
             "snippet": "University staff strike latest union and management update",
             "published_at": (research._now() - timedelta(hours=1)).isoformat(),
-            "provider": "brave_news",
+            "provider": "tavily_news",
             "country": "GLOBAL",
         }
         for i in range(14)
@@ -720,7 +689,7 @@ def test_deep_mode_increases_query_budget_and_page_inspection_budget(monkeypatch
 
     def fake_batch(queries, **kwargs):
         observed["queries"] += len(queries)
-        return many, [], [{"query": q, "provider": "brave"} for q in queries]
+        return many, [], [{"query": q, "provider": "tavily"} for q in queries]
 
     def fake_enrich(item):
         observed["enriched"] += 1
@@ -755,8 +724,8 @@ def test_research_metadata_survives_orchestrator_online_normalization(monkeypatc
         "research_executed": True,
         "research_complete": True,
         "research_plan": {"queries": ["university staff strike Kenya"]},
-        "queries_executed": [{"query": "university staff strike Kenya", "provider": "brave"}],
-        "providers_used": ["brave_news"],
+        "queries_executed": [{"query": "university staff strike Kenya", "provider": "tavily"}],
+        "providers_used": ["tavily_news"],
         "provider_failures": ["serpapi"],
         "location": {"country": "KE", "city": "Nairobi"},
         "time_window": {"label": "last_24_hours"},
@@ -859,34 +828,6 @@ def test_rss_updated_timestamp_does_not_become_original_publication_date(monkeyp
         research._now(),
     )
     assert status == "updated_within_window"
-    assert keep is True
-
-
-def test_brave_page_age_becomes_usable_only_after_original_page_inspection():
-    source = {
-        "published_at": None,
-        "updated_at": None,
-        "provider_page_age": "2026-11-21T08:00:00Z",
-    }
-    status, keep = research._window_status(
-        source,
-        research.parse_time_window("past 24 hours"),
-        research._now(),
-    )
-    assert status == "date_unknown_excluded"
-    assert keep is False
-
-    inspected = {
-        **source,
-        "published_at": "2026-11-21T08:00:00Z",
-        "updated_at": None,
-    }
-    status, keep = research._window_status(
-        inspected,
-        research.parse_time_window("past 24 hours"),
-        research._now(),
-    )
-    assert status == "within_requested_window"
     assert keep is True
 
 
@@ -1121,10 +1062,10 @@ def test_research_complete_requires_sufficient_evidence_not_only_provider_calls(
             "url": "https://single.example.org/strike",
             "snippet": "University staff strike update",
             "published_at": research._now().isoformat(),
-            "provider": "brave_news",
+            "provider": "tavily_news",
         }],
         [],
-        [{"query": q, "provider": "brave"} for q in queries],
+        [{"query": q, "provider": "tavily"} for q in queries],
     ))
     from services import scraper
     monkeypatch.setattr(scraper, "_enrich", lambda item: {
@@ -1137,40 +1078,6 @@ def test_research_complete_requires_sufficient_evidence_not_only_provider_calls(
     assert result["research_executed"] is True
     assert result["research_complete"] is False
     assert result["status"] == "partial_evidence"
-
-
-def test_brave_uses_supported_language_filter_for_east_africa(monkeypatch):
-    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "test-key")
-    response = Mock()
-    response.json.return_value = {"results": []}
-    captured = {}
-    def fake_request(url, *, params=None, **kwargs):
-        captured.update(url=url, params=params)
-        return response
-    monkeypatch.setattr(research, "_request", fake_request)
-    research._brave("mgomo wa wafanyakazi wa vyuo vikuu", "KE", True, 5, "pd")
-    assert captured["params"]["country"] == "KE"
-    assert captured["params"]["search_lang"] == "en"
-
-
-def test_brave_custom_range_uses_documented_exact_freshness_filter(monkeypatch):
-    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "test-key")
-    captured = {}
-    def fake_brave(query, country, news, limit, freshness):
-        captured.update(query=query, country=country, news=news, freshness=freshness)
-        return []
-    monkeypatch.setattr(research, "_brave", fake_brave)
-    window = research.parse_time_window(
-        "Research 2026-11-10 to 2026-11-15",
-        timezone_name="Africa/Nairobi",
-    )
-    providers = dict(research._provider_functions(
-        "university staff strike", "KE", "ke", True, "", "en", 5, window
-    ))
-    providers["brave"]()
-    assert captured["freshness"] == "2026-11-10to2026-11-15"
-    assert "after:2026-11-10" in captured["query"]
-    assert "before:2026-11-16" in captured["query"]
 
 
 def test_natural_shorthand_time_windows():
@@ -1287,12 +1194,12 @@ def test_unknown_publisher_geography_is_not_filled_from_search_target(monkeypatc
         "snippet": "University staff strike and union response",
         "published_at": published,
         "country": "GLOBAL",
-        "provider": "brave_news",
+        "provider": "tavily_news",
     }
     monkeypatch.setattr(research, "_run_search_batch", lambda queries, **kwargs: (
         [source],
         [],
-        [{"query": q, "provider": "brave"} for q in queries],
+        [{"query": q, "provider": "tavily"} for q in queries],
     ))
     monkeypatch.setattr(scraper, "_enrich", lambda item: {
         **item, "retrieved": True, "content": "University staff strike and union response.",
@@ -1350,3 +1257,222 @@ def test_per_provider_rate_limiter_spaces_calls(monkeypatch):
     research._wait_for_provider_slot(provider)
     assert sleeps == [0.25]
     research._PROVIDER_NEXT_SLOT.pop(provider, None)
+
+def test_tavily_adapter_maps_news_results_and_uses_low_cost_basic_search(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-tavily-key")
+    monkeypatch.delenv("TAVILY_SEARCH_DEPTH", raising=False)
+    captured = {}
+    response = Mock()
+    response.json.return_value = {
+        "results": [{
+            "title": "University staff strike update",
+            "url": "https://news.example.org/university-strike",
+            "content": "The staff union says the strike continues.",
+            "published_date": "2026-11-21T08:00:00Z",
+            "score": 0.91,
+        }],
+        "usage": {"credits": 1},
+    }
+
+    def post(url, *, payload, headers=None):
+        captured.update({"url": url, "payload": payload, "headers": headers})
+        return response
+
+    monkeypatch.setattr(research, "_post_request", post)
+    monkeypatch.setattr(research, "_wait_for_provider_slot", lambda _provider: None)
+    results = research._tavily(
+        "university staff strike Mombasa",
+        "KE",
+        True,
+        5,
+        "pd",
+        lang="en",
+    )
+    assert captured["url"] == "https://api.tavily.com/search"
+    assert captured["headers"]["Authorization"] == "Bearer test-tavily-key"
+    assert captured["payload"]["topic"] == "news"
+    assert captured["payload"]["search_depth"] == "basic"
+    assert captured["payload"]["time_range"] == "day"
+    assert captured["payload"]["include_published_date"] is True
+    assert captured["payload"]["country"] == "Kenya"
+    assert results[0]["provider"] == "tavily_news"
+    assert results[0]["published_at"] == "2026-11-21T08:00:00Z"
+
+
+def test_tavily_adapter_passes_exact_custom_date_range(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-tavily-key")
+    captured = {}
+    response = Mock()
+    response.json.return_value = {"results": []}
+
+    def post(_url, *, payload, headers=None):
+        captured.update(payload)
+        return response
+
+    monkeypatch.setattr(research, "_post_request", post)
+    monkeypatch.setattr(research, "_wait_for_provider_slot", lambda _provider: None)
+    window = {
+        "label": "2026-11-18_to_2026-11-21",
+        "start": research.parse_publication_date("2026-11-18"),
+        "end": research.parse_publication_date("2026-11-21"),
+    }
+    research._tavily("university staff strike", "KE", True, 5, "", window)
+    assert captured["start_date"] == "2026-11-18"
+    assert captured["end_date"] == "2026-11-21"
+    assert captured["filter_by_published_date"] is True
+
+
+def test_provider_registry_prefers_tavily_and_keeps_keyless_sources(monkeypatch):
+    for name in (
+        "SERPAPI_API_KEY", "SERPAPI_KEY", "TAVILY_API_KEY", "BRAVE_SEARCH_API_KEY",
+        "BRAVE_API_KEY", "BING_SEARCH_API_ENDPOINT", "BING_SEARCH_GATEWAY_KEY",
+        "GOOGLE_CSE_API_KEY", "GOOGLE_CUSTOM_SEARCH_API_KEY", "GOOGLE_CSE_CX",
+        "GOOGLE_CUSTOM_SEARCH_CX", "SEARXNG_BASE_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TAVILY_API_KEY", "test-tavily-key")
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-serp-key")
+    monkeypatch.setattr(research, "_provider_circuit_open", lambda _provider: False)
+
+    providers = research._provider_functions(
+        "university staff strike",
+        "KE",
+        "ke",
+        True,
+        "pd",
+        "en",
+        5,
+    )
+    names = [name for name, _fn in providers]
+    assert names[0] == "tavily"
+    assert "serpapi" in names
+    assert "gdelt" in names
+    assert "google_news_rss" in names
+    assert "regional_rss" in names
+    assert "duckduckgo" in names
+    assert "brave" not in names
+
+
+def test_serpapi_runs_only_as_fallback_when_tavily_has_no_results(monkeypatch):
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-serp-key")
+    calls = []
+
+    def tavily_empty():
+        return []
+
+    def free_news():
+        return [{
+            "title": "Regional university strike coverage",
+            "url": "https://regional.example.org/strike",
+            "snippet": "Staff strike update",
+            "provider": "gdelt",
+        }]
+
+    def serpapi(query, country, news, limit):
+        calls.append((query, country, news, limit))
+        return [{
+            "title": "University staff strike update",
+            "url": "https://news.example.org/strike",
+            "snippet": "Union confirms action is ongoing",
+            "provider": "serpapi_news",
+        }]
+
+    monkeypatch.setattr(
+        research,
+        "_provider_functions",
+        lambda *args, **kwargs: [("tavily", tavily_empty), ("gdelt", free_news)],
+    )
+    monkeypatch.setattr(research, "_serpapi", serpapi)
+    monkeypatch.setattr(research, "_provider_circuit_open", lambda _provider: False)
+    monkeypatch.setattr(research, "_record_provider_result", lambda *args, **kwargs: None)
+
+    sources, errors, attempted = research._run_search_batch(
+        ["university staff strike"],
+        location={"country": "KE", "region_pack": "ke"},
+        news=True,
+        freshness="pd",
+        lang="en",
+        limit=5,
+    )
+    assert not errors
+    assert len(calls) == 1
+    assert {item["provider"] for item in attempted} == {"tavily", "gdelt", "serpapi"}
+    fallback = [item for item in attempted if item.get("role") == "fallback"]
+    assert len(fallback) == 1
+    assert len(sources) == 2
+
+def test_successful_tavily_results_do_not_consume_serpapi_quota(monkeypatch):
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-serp-key")
+    calls = []
+
+    def tavily_success():
+        return [{
+            "title": "University staff strike update",
+            "url": "https://news.example.org/strike",
+            "snippet": "The union confirms its current position.",
+            "provider": "tavily_news",
+        }]
+
+    def serpapi_should_not_run(*args, **kwargs):
+        calls.append("serpapi")
+        return []
+
+    monkeypatch.setattr(
+        research,
+        "_provider_functions",
+        lambda *args, **kwargs: [
+            ("tavily", tavily_success),
+            ("serpapi", lambda: serpapi_should_not_run()),
+            ("gdelt", lambda: []),
+        ],
+    )
+    monkeypatch.setattr(research, "_record_provider_result", lambda *args, **kwargs: None)
+    monkeypatch.setattr(research, "_provider_circuit_open", lambda _provider: False)
+
+    sources, errors, attempted = research._run_search_batch(
+        ["university staff strike"],
+        location={"country": "KE", "region_pack": "ke"},
+        news=True,
+        freshness="pd",
+        lang="en",
+        limit=5,
+    )
+    assert not errors
+    assert len(sources) == 1
+    assert calls == []
+    assert {item["provider"] for item in attempted} == {"tavily", "gdelt"}
+
+
+def test_paid_provider_query_budget_does_not_reduce_keyless_discovery(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "test-tavily-key")
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-serp-key")
+    monkeypatch.setenv("REVELAAI_API_PROVIDER_QUERIES_PER_BATCH", "1")
+    tavily_queries = []
+    free_queries = []
+
+    def providers_for(query, *args, **kwargs):
+        return [
+            ("tavily", lambda: (tavily_queries.append(query) or [])),
+            ("serpapi", lambda: (_ for _ in ()).throw(AssertionError("SerpAPI should wait for Tavily fallback"))),
+            ("gdelt", lambda: (free_queries.append(query) or [])),
+        ]
+
+    monkeypatch.setattr(research, "_provider_functions", providers_for)
+    monkeypatch.setattr(research, "_record_provider_result", lambda *args, **kwargs: None)
+    monkeypatch.setattr(research, "_provider_circuit_open", lambda _provider: False)
+
+    sources, errors, attempted = research._run_search_batch(
+        ["query one", "query two", "query three"],
+        location={"country": "KE", "region_pack": "ke"},
+        news=True,
+        freshness="pd",
+        lang="en",
+        limit=5,
+    )
+    assert not sources
+    assert not errors
+    assert tavily_queries == ["query one"]
+    assert free_queries == ["query one", "query two", "query three"]
+    assert sum(item["provider"] == "tavily" for item in attempted) == 1
+    assert sum(item["provider"] == "gdelt" for item in attempted) == 3
+

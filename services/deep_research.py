@@ -603,6 +603,66 @@ def _request(url: str, *, params: dict | None = None, headers: dict | None = Non
             time.sleep(min(max(delay, 0.1), 2.0))
     raise last or requests.RequestException("provider request failed")
 
+
+def _post_request(
+    url: str,
+    *,
+    payload: dict[str, Any],
+    headers: dict[str, str] | None = None,
+) -> requests.Response:
+    """POST JSON to a known search API with bounded retries and no redirects."""
+    last: requests.RequestException | None = None
+    for attempt in range(3):
+        response = None
+        try:
+            response = requests.post(
+                url,
+                json=payload,
+                headers=headers or {"User-Agent": USER_AGENT},
+                timeout=REQUEST_TIMEOUT,
+                allow_redirects=False,
+            )
+            if 300 <= response.status_code < 400:
+                raise requests.HTTPError(
+                    "Unexpected redirect from research provider",
+                    response=response,
+                )
+            if response.status_code in {408, 429, 500, 502, 503, 504}:
+                last = requests.HTTPError(
+                    f"HTTP {response.status_code} from research provider",
+                    response=response,
+                )
+                if attempt >= 2:
+                    raise last
+                retry_after = str(response.headers.get("Retry-After") or "").strip()
+                try:
+                    delay = float(retry_after)
+                except (TypeError, ValueError):
+                    delay = 0.35 * (2 ** attempt)
+                response.close()
+                time.sleep(min(max(delay, 0.1), 2.0))
+                continue
+            response.raise_for_status()
+            return response
+        except requests.RequestException as exc:
+            last = exc
+            status = getattr(getattr(exc, "response", None), "status_code", 0)
+            retryable = isinstance(exc, requests.Timeout) or status in {408, 429, 500, 502, 503, 504}
+            if attempt >= 2 or not retryable:
+                raise
+            retry_after = str(
+                getattr(getattr(exc, "response", None), "headers", {}).get("Retry-After") or ""
+            ).strip()
+            try:
+                delay = float(retry_after)
+            except (TypeError, ValueError):
+                delay = 0.35 * (2 ** attempt)
+            if response is not None:
+                response.close()
+            time.sleep(min(max(delay, 0.1), 2.0))
+    raise last or requests.RequestException("provider request failed")
+
+
 def _source(title: Any, url: Any, snippet: Any, provider: str, publisher: Any = "",
             published: Any = None, updated: Any = None, author: Any = None,
             country: str = "GLOBAL", language: str = "en", source_type: str = "",
@@ -619,6 +679,93 @@ def _source(title: Any, url: Any, snippet: Any, provider: str, publisher: Any = 
         "discovered_at": str(discovered or "")[:160] or None,
         "country": country or "GLOBAL", "language": language or "en", "source_type": source_type or "",
     }
+
+
+def _tavily(
+    query: str,
+    country: str,
+    news: bool,
+    limit: int,
+    freshness: str,
+    time_window: dict[str, Any] | None = None,
+    lang: str = "en",
+) -> list[dict]:
+    """Search Tavily using the free-credit-conscious basic depth by default."""
+    key = str(os.getenv("TAVILY_API_KEY") or "").strip()
+    if not key:
+        return []
+
+    payload: dict[str, Any] = {
+        "query": query,
+        "search_depth": str(os.getenv("TAVILY_SEARCH_DEPTH") or "basic").strip().lower(),
+        "max_results": max(1, min(int(limit), 20)),
+        "topic": "news" if news else "general",
+        "include_answer": False,
+        "include_raw_content": False,
+        "include_published_date": True,
+        "filter_by_published_date": False,
+        "include_usage": True,
+        "safe_search": False,
+    }
+    if payload["search_depth"] not in {"basic", "advanced", "fast", "ultra-fast"}:
+        payload["search_depth"] = "basic"
+    if country and country != "GLOBAL":
+        country_name = _COUNTRY_NAMES.get(country, "")
+        if country_name:
+            payload["country"] = country_name
+    if lang:
+        payload["language"] = lang
+
+    custom_range = bool(time_window and "_to_" in str(time_window.get("label") or ""))
+    if custom_range:
+        start_text, end_text = str(time_window["label"]).split("_to_", 1)
+        payload["start_date"] = start_text
+        payload["end_date"] = end_text
+        payload["filter_by_published_date"] = True
+    elif freshness:
+        range_map = {"pd": "day", "pw": "week", "pm": "month"}
+        if freshness in range_map:
+            payload["time_range"] = range_map[freshness]
+            payload["filter_by_published_date"] = True
+
+    _wait_for_provider_slot("tavily")
+    response = _post_request(
+        "https://api.tavily.com/search",
+        payload=payload,
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    data = response.json()
+    rows = data.get("results", []) if isinstance(data, dict) else []
+    usage = data.get("usage") if isinstance(data, dict) else None
+    out = []
+    for item in rows if isinstance(rows, list) else []:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        out_item = _source(
+            item.get("title"),
+            url,
+            item.get("content") or item.get("snippet"),
+            "tavily_news" if news else "tavily_web",
+            urlparse(str(url or "")).hostname or "",
+            item.get("published_date"),
+            None,
+            item.get("author"),
+            "GLOBAL",
+            lang,
+        )
+        if out_item:
+            out_item["provider_score"] = item.get("score")
+            if isinstance(usage, dict):
+                out_item["provider_usage"] = usage
+            out.append(out_item)
+    return out
+
 
 def _serpapi(query: str, country: str, news: bool, limit: int) -> list[dict]:
     key = str(os.getenv("SERPAPI_API_KEY") or os.getenv("SERPAPI_KEY") or "").strip()
@@ -641,43 +788,6 @@ def _serpapi(query: str, country: str, news: bool, limit: int) -> list[dict]:
                            item.get("date"), None, item.get("author"), "GLOBAL",
                            _country_language(country))
         if out_item:
-            out.append(out_item)
-    return out
-
-def _brave(query: str, country: str, news: bool, limit: int, freshness: str) -> list[dict]:
-    key = str(os.getenv("BRAVE_SEARCH_API_KEY") or os.getenv("BRAVE_API_KEY") or "").strip()
-    if not key:
-        return []
-    endpoint = "https://api.search.brave.com/res/v1/news/search" if news else "https://api.search.brave.com/res/v1/web/search"
-    brave_language = _country_language(country)
-    # Brave's current search_lang enum does not include Swahili. Keep Kenya/
-    # Tanzania/Uganda country targeting and query-language variants, but use
-    # the supported English language filter instead of returning HTTP 422.
-    if brave_language == "sw":
-        brave_language = "en"
-    params = {"q": query, "count": min(limit, 20), "search_lang": brave_language}
-    if country != "GLOBAL":
-        params["country"] = country
-    if freshness:
-        params["freshness"] = freshness
-    data = _request(endpoint, params=params, headers={"X-Subscription-Token": key, "Accept": "application/json", "User-Agent": USER_AGENT}).json()
-    rows = data.get("results", []) if news else data.get("web", {}).get("results", [])
-    out = []
-    for item in rows if isinstance(rows, list) else []:
-        if not isinstance(item, dict):
-            continue
-        meta = item.get("meta_url") if isinstance(item.get("meta_url"), dict) else {}
-        out_item = _source(
-            item.get("title"), item.get("url"), item.get("description"),
-            "brave_news" if news else "brave_web", meta.get("hostname"),
-            published=None, updated=None, author=item.get("author"),
-            country="GLOBAL", language=_country_language(country),
-        )
-        if out_item:
-            # Brave's page_age may reflect publication OR modification and is
-            # not a definitive publication field; retain it separately until
-            # metadata is extracted from the original page.
-            out_item["provider_page_age"] = item.get("page_age") or item.get("age") or item.get("published")
             out.append(out_item)
     return out
 
@@ -872,10 +982,13 @@ def _provider_functions(
             search_query = query
             provider_freshness = freshness
     providers = [
+        # Tavily is the preferred AI-oriented API. SerpAPI is invoked only when
+        # Tavily is absent/unavailable or returns no results for a selected query.
+        ("tavily", lambda: _tavily(search_query, country, news, limit, provider_freshness, time_window, lang)),
         ("serpapi", lambda: _serpapi(search_query, country, news, limit)),
-        ("brave", lambda: _brave(search_query, country, news, limit, provider_freshness)),
         ("bing", lambda: _bing(search_query, country, news, limit, freshness)),
         ("google_cse", lambda: _google_cse(search_query, country, news, limit, freshness)),
+        # Keyless discovery providers remain active even when API keys are absent.
         ("gdelt", lambda: _gdelt(query, country, freshness, limit, time_window) if news else []),
         ("google_news_rss", lambda: _google_news_rss(search_query, country, lang, limit) if news else []),
         ("regional_rss", lambda: _regional_rss(query, country, region, limit) if news else []),
@@ -884,9 +997,9 @@ def _provider_functions(
     ]
     available = []
     for name, fn in providers:
-        if name == "serpapi" and not (os.getenv("SERPAPI_API_KEY") or os.getenv("SERPAPI_KEY")):
+        if name == "tavily" and not os.getenv("TAVILY_API_KEY"):
             continue
-        if name == "brave" and not (os.getenv("BRAVE_SEARCH_API_KEY") or os.getenv("BRAVE_API_KEY")):
+        if name == "serpapi" and not (os.getenv("SERPAPI_API_KEY") or os.getenv("SERPAPI_KEY")):
             continue
         if name == "bing" and not (
             os.getenv("BING_SEARCH_API_ENDPOINT") and os.getenv("BING_SEARCH_GATEWAY_KEY")
@@ -952,7 +1065,7 @@ def _source_category(source: dict) -> tuple[str, str]:
         return "official_institution", "official_institutional_source"
     if host in {"arxiv.org", "pubmed.ncbi.nlm.nih.gov", "europepmc.org", "openalex.org", "crossref.org", "semanticscholar.org"}:
         return "academic_research", "academic_source"
-    if source.get("provider") in {"google_news_rss", "gdelt", "brave_news", "bing_news", "bing_gateway_news", "serpapi_news"}:
+    if source.get("provider") in {"google_news_rss", "gdelt", "tavily_news", "bing_news", "bing_gateway_news", "serpapi_news"}:
         return "news", "independent_reporting"
     return "web", "unclassified"
 
@@ -1059,6 +1172,7 @@ def _cache_set(key: str, payload: dict) -> None:
     except Exception:
         LOG.debug("Research cache write failed", exc_info=True)
 
+
 def _run_search_batch(
     queries: list[str],
     *,
@@ -1069,16 +1183,37 @@ def _run_search_batch(
     limit: int,
     time_window: dict[str, Any] | None = None,
 ) -> tuple[list[dict], list[dict], list[dict]]:
+    """Run keyless discovery broadly, with capped Tavily and SerpAPI fallback calls."""
     tasks = []
-    available_names = set()
-    for query in queries:
-        for name, fn in _provider_functions(query, str(location.get("country") or "GLOBAL"),
-                                           str(location.get("region_pack") or "global"),
-                                           news, freshness, lang, limit, time_window):
-            available_names.add(name)
+    api_query_budget = max(
+        1,
+        min(int(os.getenv("REVELAAI_API_PROVIDER_QUERIES_PER_BATCH", "1")), 5),
+    )
+    country = str(location.get("country") or "GLOBAL")
+    region = str(location.get("region_pack") or "global")
+
+    for query_index, query in enumerate(queries):
+        providers = _provider_functions(
+            query, country, region, news, freshness, lang, limit, time_window
+        )
+        if query_index >= api_query_budget:
+            providers = [
+                (name, fn) for name, fn in providers
+                if name not in {"tavily", "serpapi"}
+            ]
+        tavily_selected = any(name == "tavily" for name, _fn in providers)
+        if tavily_selected:
+            # Do not spend the SerpAPI quota unless the preferred provider fails
+            # or has no results for this query.
+            providers = [(name, fn) for name, fn in providers if name != "serpapi"]
+        for name, fn in providers:
             tasks.append((query, name, fn))
-    raw, errors = [], []
-    attempted = []
+
+    raw: list[dict] = []
+    errors: list[dict] = []
+    attempted: list[dict] = []
+    tavily_fallback_queries: set[str] = set()
+
     with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, max(1, len(tasks)))) as pool:
         futures = {pool.submit(fn): (query, name) for query, name, fn in tasks}
         for future in as_completed(futures):
@@ -1089,20 +1224,79 @@ def _run_search_batch(
                 _record_provider_result(name, success=True)
                 if isinstance(found, list):
                     raw.extend(found)
+                    if name == "tavily" and not found:
+                        tavily_fallback_queries.add(query)
+                elif name == "tavily":
+                    tavily_fallback_queries.add(query)
             except requests.HTTPError as exc:
                 _record_provider_result(name, success=False)
                 status = getattr(getattr(exc, "response", None), "status_code", None)
-                errors.append({"provider": name, "query": query, "code": "rate_limited" if status == 429 else "provider_http_error"})
+                errors.append({
+                    "provider": name,
+                    "query": query,
+                    "code": "rate_limited" if status in {429, 432, 433, 434} else "provider_http_error",
+                })
+                if name == "tavily":
+                    tavily_fallback_queries.add(query)
             except requests.Timeout:
                 _record_provider_result(name, success=False)
                 errors.append({"provider": name, "query": query, "code": "provider_timeout"})
+                if name == "tavily":
+                    tavily_fallback_queries.add(query)
             except requests.RequestException:
                 _record_provider_result(name, success=False)
                 errors.append({"provider": name, "query": query, "code": "provider_request_failed"})
+                if name == "tavily":
+                    tavily_fallback_queries.add(query)
             except Exception as exc:
                 _record_provider_result(name, success=False)
                 LOG.info("Research provider failed | provider=%s | error_type=%s", name, type(exc).__name__)
                 errors.append({"provider": name, "query": query, "code": "provider_error"})
+                if name == "tavily":
+                    tavily_fallback_queries.add(query)
+
+    serpapi_key = str(os.getenv("SERPAPI_API_KEY") or os.getenv("SERPAPI_KEY") or "").strip()
+    if tavily_fallback_queries and serpapi_key and not _provider_circuit_open("serpapi"):
+        # SerpAPI is a real fallback, not a second always-on paid call.
+        with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(tavily_fallback_queries))) as pool:
+            fallback_futures = {}
+            for query in sorted(tavily_fallback_queries):
+                fallback_query = query
+                if time_window and "_to_" in str(time_window.get("label") or ""):
+                    try:
+                        start_text, end_text = str(time_window["label"]).split("_to_", 1)
+                        end_before = datetime.strptime(end_text, "%Y-%m-%d").date() + timedelta(days=1)
+                        fallback_query = f"{query} after:{start_text} before:{end_before.isoformat()}"
+                    except (TypeError, ValueError):
+                        pass
+                fallback_futures[pool.submit(_serpapi, fallback_query, country, news, limit)] = query
+            for future in as_completed(fallback_futures):
+                query = fallback_futures[future]
+                attempted.append({"query": query, "provider": "serpapi", "role": "fallback"})
+                try:
+                    found = future.result()
+                    _record_provider_result("serpapi", success=True)
+                    if isinstance(found, list):
+                        raw.extend(found)
+                except requests.HTTPError as exc:
+                    _record_provider_result("serpapi", success=False)
+                    status = getattr(getattr(exc, "response", None), "status_code", None)
+                    errors.append({
+                        "provider": "serpapi",
+                        "query": query,
+                        "code": "rate_limited" if status == 429 else "provider_http_error",
+                    })
+                except requests.Timeout:
+                    _record_provider_result("serpapi", success=False)
+                    errors.append({"provider": "serpapi", "query": query, "code": "provider_timeout"})
+                except requests.RequestException:
+                    _record_provider_result("serpapi", success=False)
+                    errors.append({"provider": "serpapi", "query": query, "code": "provider_request_failed"})
+                except Exception as exc:
+                    _record_provider_result("serpapi", success=False)
+                    LOG.info("SerpAPI fallback failed | error_type=%s", type(exc).__name__)
+                    errors.append({"provider": "serpapi", "query": query, "code": "provider_error"})
+
     return raw, errors, attempted
 
 def run_deep_research(
@@ -1371,6 +1565,10 @@ def run_deep_research(
         "queries_executed": all_attempted,
         "provider_count": len({x["provider"] for x in all_attempted}),
         "providers_used": provider_names,
+        "provider_fallbacks": sorted({
+            str(item.get("provider")) for item in all_attempted
+            if item.get("role") == "fallback" and item.get("provider")
+        }),
         "provider_failures": provider_failures,
         "errors": all_errors[:30],
         "location": resolved,

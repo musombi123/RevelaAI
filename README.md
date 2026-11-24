@@ -242,20 +242,29 @@ See [RevelaAI tool runtime and local workspace](docs/REVELAAI_TOOL_RUNTIME_AND_L
 
 The main /api/ai and /api/chat conversation paths share services/deep_research.py and the existing services/scraper.py extraction service. Gemini's revelaai_research function uses this same runtime; it no longer treats the Sci-Core academic-paper lookup as a substitute for current web research.
 
-### Search providers
+### Search providers and the free-first fallback stack
 
-Configure any combination of the following server-side provider credentials. Provider calls run concurrently with bounded timeouts; a provider outage is recorded and does not stop the other configured providers.
+The deep-research runtime combines API-backed search with independent keyless news/search discovery. **Brave Search is not required and is not configured by this provider stack.**
 
-- SERPAPI_API_KEY (or SERPAPI_KEY) — Google web and Google News search.
-- BRAVE_SEARCH_API_KEY (or BRAVE_API_KEY) — Brave web and news search.
-- BING_SEARCH_API_ENDPOINT plus BING_SEARCH_GATEWAY_KEY — optional deployment-managed Bing-compatible proxy using the adapter's documented JSON response shape. The retired classic Bing Search REST endpoints are not called directly. Microsoft's supported Grounding with Bing Search product requires Azure AI Agents integration; this repository does not claim that integration is present.
-- GOOGLE_CSE_API_KEY plus GOOGLE_CSE_CX — legacy Google Custom Search JSON API for existing customers only; Google has closed it to new customers and announced transition by January 1, 2027. Plan a supported replacement before then.
-- SEARXNG_BASE_URL — optional self-hosted SearXNG endpoint.
-- GDELT, Google News RSS and configured regional/global RSS feeds provide additional public discovery paths and do not require a search API key.
-- DuckDuckGo is retained as a limited fallback; it is not treated as the sole production search source.
+| Provider | Cost | Role |
+| --- | --- | --- |
+| **Tavily** | Free: **1,000 API credits/month**; basic search costs 1 credit | Primary AI-oriented web and news search |
+| **SerpAPI** | Free: **250 searches/month** | Secondary API fallback when Tavily is not configured, unavailable, rate-limited or returns no results |
+| **GDELT** | Free; no API key | Worldwide and regional news/event discovery |
+| **Google News RSS** | Free; no API key | Local and international news discovery |
+| **Regional/global RSS** | Free; no API key | Additional country/region-specific news feeds from `research_global` packs |
+| **DuckDuckGo** | Free access for the scraper's available fallback method; no API key | Additional search fallback, not the sole production source |
 
-Secrets must be configured in the backend deployment environment, never in browser code. render.yaml declares optional Render environment slots; adding a slot does not mean a provider credential has been supplied or verified. Brave Search is the recommended actively supported keyed search provider in this setup. Check each vendor's current API lifecycle and account eligibility before provisioning.
+Official plan details: [Tavily credits and pricing](https://docs.tavily.com/documentation/api-credits), [Tavily Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search), and [SerpAPI pricing](https://serpapi.com/pricing). Free allowances are vendor-managed and can change.
 
+Tavily is the preferred keyed provider. The adapter uses Tavily's Search API, requests publication dates, and defaults to `basic` depth to conserve credits. SerpAPI is not called alongside successful Tavily results; it is invoked only when Tavily is missing, unavailable or returns no results for a selected query. If neither key is configured, the keyless discovery sources still run.
+
+Optional additional integrations remain available:
+- **SEARXNG_BASE_URL** — self-hosted SearXNG endpoint.
+- **BING_SEARCH_API_ENDPOINT** plus `BING_SEARCH_GATEWAY_KEY` — deployment-managed Bing-compatible proxy. The retired classic Bing Search REST endpoints are not called directly.
+- **GOOGLE_CSE_API_KEY** plus `GOOGLE_CSE_CX` — legacy Google Custom Search JSON API for existing customers only; check Google's migration requirements before relying on it.
+
+Configure `TAVILY_API_KEY` and the optional `SERPAPI_API_KEY` in the backend deployment environment, never in browser code or frontend variables. Render defaults to `TAVILY_SEARCH_DEPTH=basic` and `REVELAAI_API_PROVIDER_QUERIES_PER_BATCH=1` to limit API-credit use; keyless discovery providers continue searching across the full generated query set. A Tavily or SerpAPI result is a discovery lead: the runtime inspects original pages and independently checks publication dates before treating them as evidence.
 ### Location and timezone
 
 A request may include researchLocation (or research_location) with city, region, county, country, country_code, timezone, source and confidence. An explicit place or country in the user's question takes precedence over this selected/saved location. A saved user preference may be read from settings_json.language_region.research_location (with location accepted as a legacy preference key).
