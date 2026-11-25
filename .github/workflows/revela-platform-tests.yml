@@ -23,6 +23,10 @@ jobs:
         run: python -m pytest -q core_lifecycle/test_lifecycle.py
       - name: Test Gemini Context Guard chunking, continuation, outage reporting and provider routing
         run: python -m pytest -q tests/test_context_resilience.py tests/test_gemini_context_guard.py tests/test_ai_provider_chain.py tests/test_gemini_routing.py tests/test_global_brain_adapter.py tests/test_ai_runtime_contracts.py
+      - name: Test RPSVI staging AI benchmark safety contract
+        run: python -m pytest -q tests/test_rpsvi_benchmark_contract.py
+      - name: Test RPSVI staging CORS isolation
+        run: python -m pytest -q tests/test_rpsvi_staging_cors.py
       - name: Test authenticated Live Vision and Shamba entitlement routing
         run: python -m pytest -q tests/test_live_vision.py
       - name: Test reverse-engineering Security Academy catalog, grading and guardrails

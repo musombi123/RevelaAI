@@ -1,0 +1,68 @@
+name: RPSVI AI benchmark safety contract
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tests/performance/**"
+      - "tests/test_rpsvi_benchmark_contract.py"
+      - ".github/workflows/rpsvi-ai-benchmark.yml"
+  push:
+    branches: [verification/rpsvi-ai-benchmark]
+    paths:
+      - "tests/performance/**"
+      - "tests/test_rpsvi_benchmark_contract.py"
+      - ".github/workflows/rpsvi-ai-benchmark.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  ai-benchmark-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify staging target, provider opt-in, request cap and model evidence rules
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from services.http_config import resolve_cors_origins
+
+          root = Path.cwd()
+          guard = (root / "tests/performance/staging-target.js").read_text(encoding="utf-8")
+          benchmark = (root / "tests/performance/chat-benchmark.js").read_text(encoding="utf-8")
+
+          assert "EXPECTED_STAGING_HOST" in guard
+          assert "baseUrl.match(/^https:" in guard
+          assert "actualHost !== expectedHost" in guard
+          assert '"revelaai.onrender.com"' in guard
+          assert '"revelacode.co.ke"' in guard
+
+          assert "ENABLE_BILLABLE_AI_TESTS" in benchmark
+          assert 'enabled !== "YES"' in benchmark
+          assert "targetVus > 3" in benchmark
+          assert "iterationsPerVu > 3" in benchmark
+          assert "targetVus * iterationsPerVu > 9" in benchmark
+          assert 'baseUrl + "/api/chat"' in benchmark
+          assert "POLICY_PROVIDERS" in benchmark
+          assert "reportedInference.add" in benchmark
+          assert "policyResponse.add" in benchmark
+          assert "fallbackResponse.add" in benchmark
+
+          staging = resolve_cors_origins(
+              ("https://production.example.test",),
+              "https://staging.example.test",
+              "staging",
+          )
+          production = resolve_cors_origins(
+              ("https://production.example.test",),
+              "https://extra.example.test",
+              "production",
+          )
+          assert staging == ["https://staging.example.test"]
+          assert production == [
+              "https://production.example.test",
+              "https://extra.example.test",
+          ]
+          print("RPSVI AI benchmark and staging CORS contracts passed.")
+          PY

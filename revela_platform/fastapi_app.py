@@ -28,6 +28,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.middleware.cors import CORSMiddleware
 
+from services.http_config import resolve_cors_origins
+
 from core_billing.licensing import LicenseError, create_license_token, verify_license_token
 from core_billing.payments import (
     PaymentConfigurationError,
@@ -97,12 +99,11 @@ _DEFAULT_CORS_ORIGINS = (
     "https://localhost",
     "http://localhost",
 )
-_configured_cors_origins = os.getenv("CORS_ORIGINS", "").split(",")
-_CORS_ORIGINS = list(dict.fromkeys(
-    origin.strip().rstrip("/")
-    for origin in (*_DEFAULT_CORS_ORIGINS, *_configured_cors_origins)
-    if origin.strip()
-))
+_CORS_ORIGINS = resolve_cors_origins(
+    _DEFAULT_CORS_ORIGINS,
+    os.getenv("CORS_ORIGINS", ""),
+    os.getenv("ENVIRONMENT", "production"),
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_CORS_ORIGINS,
