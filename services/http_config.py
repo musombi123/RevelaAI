@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 
 
 DEFAULT_CORS_ORIGINS = (
@@ -19,15 +20,38 @@ DEFAULT_CORS_ORIGINS = (
 )
 
 
-def parse_cors_origins() -> list[str]:
-    """Read trusted frontend origins; configured values extend the safe defaults."""
-    configured = os.getenv("CORS_ORIGINS", "")
+def resolve_cors_origins(
+    default_origins: Iterable[str],
+    configured_value: str | None,
+    environment: str | None,
+) -> list[str]:
+    """Resolve explicit CORS origins without leaking production origins into staging.
+
+    Production and existing non-staging environments retain the historical
+    default-plus-configured allow-list. Staging intentionally uses only the
+    configured staging origins; an empty value means no browser origins are
+    trusted. Credentialed wildcard origins are never introduced here.
+    """
+    configured = str(configured_value or "").split(",")
+    is_staging = str(environment or "").strip().casefold() == "staging"
+    candidates = configured if is_staging else [*default_origins, *configured]
+
     origins: list[str] = []
-    for item in (*DEFAULT_CORS_ORIGINS, *configured.split(",")):
-        origin = item.strip().rstrip("/")
-        if origin and origin not in origins:
-            origins.append(origin)
+    for item in candidates:
+        origin = str(item or "").strip().rstrip("/")
+        if not origin or origin == "*" or origin in origins:
+            continue
+        origins.append(origin)
     return origins
+
+
+def parse_cors_origins() -> list[str]:
+    """Read trusted frontend origins with environment-specific isolation."""
+    return resolve_cors_origins(
+        DEFAULT_CORS_ORIGINS,
+        os.getenv("CORS_ORIGINS", ""),
+        os.getenv("ENVIRONMENT", "production"),
+    )
 
 
 CORS_ORIGINS = parse_cors_origins()
