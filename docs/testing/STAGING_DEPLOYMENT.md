@@ -9,7 +9,7 @@ This is a separate manual staging deployment template. It does not alter or repl
 3. Inspect the preview and confirm it creates only the service `revelaai-rpsvi-staging`. Do not sync or edit the production Blueprint.
 4. Confirm the `0.5c-512mb` service plan price before applying. This is only a small always-on staging starting point, not a 100K concurrency configuration.
 5. Provide the following secrets only through Render's protected Environment settings:
-   - `CORS_ORIGINS`: exact staging frontend origin(s), comma-separated. Do not include production or wildcard origins.
+   - `CORS_ORIGINS`: exact staging frontend origin(s), comma-separated. The companion frontend template expects `https://revelacode-rpsvi-frontend.onrender.com`; confirm the actual Render hostname. Do not include production or wildcard origins.
    - `REVELAAI_SERVICE_KEY`: the same random staging-only service credential used by the staging RevelaCode backend.
    - `JWT_SECRET`: the staging backend's generated JWT secret only, if required by platform endpoints. Never use the production secret.
    - `MONGO_URI`: dedicated staging MongoDB credentials. The Smart Memory service uses the database named `revelai`; use an isolated staging cluster or a user restricted to that database. Do not point it at production.
