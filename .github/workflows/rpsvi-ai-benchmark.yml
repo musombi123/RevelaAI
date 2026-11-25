@@ -1,0 +1,31 @@
+name: RPSVI AI benchmark safety contract
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tests/performance/**"
+      - "tests/test_rpsvi_benchmark_contract.py"
+      - ".github/workflows/rpsvi-ai-benchmark.yml"
+  push:
+    branches: [verification/rpsvi-ai-benchmark]
+    paths:
+      - "tests/performance/**"
+      - "tests/test_rpsvi_benchmark_contract.py"
+      - ".github/workflows/rpsvi-ai-benchmark.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  ai-benchmark-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install pytest
+        run: python -m pip install "pytest>=8,<10"
+      - name: Verify staging target guard, spend opt-in and request cap
+        run: python -m pytest -q tests/test_rpsvi_benchmark_contract.py
