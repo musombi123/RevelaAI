@@ -17,7 +17,7 @@ export function requireStagingBaseUrl() {
     fail("EXPECTED_STAGING_HOST is required; AI benchmark is disabled until the staging host is approved.");
   }
 
-  const match = baseUrl.match(/^https:\/\/([^/?#:]+)(?::\d+)?(?:\/|$)/i);
+  const match = baseUrl.match(/^https:\/\/([^/?#:]+)(?::\d+)?$/i);
   if (!match) fail("Only an HTTPS staging origin is allowed.");
 
   const actualHost = match[1].toLowerCase();
