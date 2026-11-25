@@ -12,7 +12,7 @@ def read_repo_file(path: str) -> str:
 def test_ai_benchmark_requires_exact_staging_host_and_rejects_production():
     guard = read_repo_file("tests/performance/staging-target.js")
     assert "EXPECTED_STAGING_HOST" in guard
-    assert "https://" in guard
+    assert "https:" in guard and "\\/\\/" in guard
     assert "actualHost !== expectedHost" in guard
     assert '"revelaai.onrender.com"' in guard
     assert '"revelacode.co.ke"' in guard
