@@ -72,7 +72,8 @@ def _voice_sync(
 ):
     # Voice transcription/synthesis invokes separate provider work, so the
     # voice capability uses the same trial/subscription entitlement as AI chat.
-    _, entitlement_error = check_entitlement(
+    _, entitlement_error = await run_in_threadpool(
+        check_entitlement,
         authorization,
         hub="smart_ai",
         feature="voice_generation",
