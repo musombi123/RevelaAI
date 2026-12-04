@@ -154,3 +154,34 @@ def test_speak_endpoint_leaves_swahili_to_device_when_no_model_configured(monkey
     assert calls == ["test-english-model"]
     assert result["audio_segments"][1]["fallback"] is True
     assert result["audio_segments"][1]["audio_url"] is None
+
+
+def test_speak_endpoint_checks_entitlement_before_provider_call(monkeypatch):
+    import asyncio
+    from fastapi.responses import JSONResponse
+
+    denied = JSONResponse(
+        {"status": "error", "code": "premium_entitlement_required"},
+        status_code=402,
+    )
+    monkeypatch.setattr(voice_routes, "REVELAAI_ENABLE_HF_TTS", True)
+    monkeypatch.setattr(voice_routes, "resolve_revelacode_user", lambda _auth: ("verified-user", None))
+    monkeypatch.setattr(voice_routes, "check_entitlement", lambda *args, **kwargs: (None, denied))
+    monkeypatch.setattr(
+        voice_routes,
+        "generate_hf_speech",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("TTS provider must not run when entitlement is denied")
+        ),
+    )
+
+    class FakeRequest:
+        headers = {"Authorization": "Bearer signed-test-token"}
+        base_url = "https://revelaai.example"
+
+        async def json(self):
+            return {"segments": [{"text": "Hello there.", "language": "en"}]}
+
+    result = asyncio.run(voice_routes.speak_text(FakeRequest()))
+    assert isinstance(result, JSONResponse)
+    assert result.status_code == 402
