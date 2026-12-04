@@ -379,8 +379,8 @@ async def speak_text(request: Request):
         return _error("INVALID_SPEECH_REQUEST", "A JSON speech request is required.", 400)
 
     raw_segments = payload.get("segments") if isinstance(payload, dict) else None
-    if not isinstance(raw_segments, list) or not raw_segments or len(raw_segments) > 16:
-        return _error("INVALID_SPEECH_SEGMENTS", "Provide between 1 and 16 speech segments.", 400)
+    if not isinstance(raw_segments, list) or not raw_segments or len(raw_segments) > 24:
+        return _error("INVALID_SPEECH_SEGMENTS", "Provide between 1 and 24 speech segments.", 400)
 
     segments: list[tuple[str, str]] = []
     total_chars = 0
