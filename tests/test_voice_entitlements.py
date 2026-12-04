@@ -76,3 +76,81 @@ def test_voice_forwards_authorization_to_guarded_operator_dispatch(monkeypatch):
     assert "Effective intelligence:" in captured["context"][-1]["content"]
     assert result["status"] == "success"
     assert result["response"] == "Read-only architecture scan request received."
+
+
+def test_speak_endpoint_synthesizes_configured_language_segments(monkeypatch, tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(voice_routes, "REVELAAI_ENABLE_HF_TTS", True)
+    monkeypatch.setattr(voice_routes, "AUDIO_DIR", str(tmp_path))
+    monkeypatch.setattr(voice_routes, "resolve_revelacode_user", lambda _auth: ("verified-user", None))
+    monkeypatch.setattr(voice_routes, "check_entitlement", lambda *args, **kwargs: (None, None))
+    monkeypatch.setattr(voice_routes, "cleanup_generated_files", lambda: None)
+    monkeypatch.setattr(voice_routes, "mark_core_usage", lambda *args, **kwargs: None)
+    monkeypatch.setenv("HF_TTS_MODEL", "test-english-model")
+    monkeypatch.setenv("HF_TTS_SW_MODEL", "test-swahili-model")
+    monkeypatch.setenv("HF_TTS_VOICE", "af_heart")
+    monkeypatch.setenv("HF_TTS_MIME_TYPE", "audio/wav")
+
+    calls = []
+    def fake_speech(text, model, voice):
+        calls.append((text, model, voice))
+        return b"RIFF-test-audio"
+
+    monkeypatch.setattr(voice_routes, "generate_hf_speech", fake_speech)
+
+    class FakeRequest:
+        headers = {"Authorization": "Bearer signed-test-token"}
+        base_url = "https://revelaai.example/"
+
+        async def json(self):
+            return {
+                "segments": [
+                    {"text": "Hello, how are you?", "language": "en"},
+                    {"text": "Habari yako? Uko salama?", "language": "sw"},
+                ]
+            }
+
+    result = asyncio.run(voice_routes.speak_text(FakeRequest()))
+
+    assert result["status"] == "success"
+    assert [call[1] for call in calls] == ["test-english-model", "test-swahili-model"]
+    assert calls[0][2] == "af_heart"
+    assert calls[1][2] is None
+    assert len(result["audio_segments"]) == 2
+    assert all((tmp_path / url.rsplit("/", 1)[-1]).is_file() for url in [item["audio_url"] for item in result["audio_segments"]])
+
+
+def test_speak_endpoint_leaves_swahili_to_device_when_no_model_configured(monkeypatch, tmp_path):
+    import asyncio
+
+    monkeypatch.setattr(voice_routes, "REVELAAI_ENABLE_HF_TTS", True)
+    monkeypatch.setattr(voice_routes, "AUDIO_DIR", str(tmp_path))
+    monkeypatch.setattr(voice_routes, "resolve_revelacode_user", lambda _auth: ("verified-user", None))
+    monkeypatch.setattr(voice_routes, "check_entitlement", lambda *args, **kwargs: (None, None))
+    monkeypatch.setattr(voice_routes, "cleanup_generated_files", lambda: None)
+    monkeypatch.setattr(voice_routes, "mark_core_usage", lambda *args, **kwargs: None)
+    monkeypatch.setenv("HF_TTS_MODEL", "test-english-model")
+    monkeypatch.delenv("HF_TTS_SW_MODEL", raising=False)
+    monkeypatch.setenv("HF_TTS_MIME_TYPE", "audio/wav")
+
+    calls = []
+    monkeypatch.setattr(voice_routes, "generate_hf_speech", lambda text, model, voice: calls.append(model) or b"RIFF-test-audio")
+
+    class FakeRequest:
+        headers = {"Authorization": "Bearer signed-test-token"}
+        base_url = "https://revelaai.example"
+
+        async def json(self):
+            return {"segments": [
+                {"text": "Good morning.", "language": "en"},
+                {"text": "Habari za asubuhi.", "language": "sw"},
+            ]}
+
+    result = asyncio.run(voice_routes.speak_text(FakeRequest()))
+
+    assert result["status"] == "success"
+    assert calls == ["test-english-model"]
+    assert result["audio_segments"][1]["fallback"] is True
+    assert result["audio_segments"][1]["audio_url"] is None
