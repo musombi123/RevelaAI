@@ -424,6 +424,7 @@ async def speak_text(request: Request):
                 if not model:
                     generated.append({
                         "audio_url": None,
+                        "text": segment_text,
                         "language": language,
                         "mime_type": None,
                         "fallback": True,
