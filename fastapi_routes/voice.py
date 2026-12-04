@@ -419,8 +419,16 @@ async def speak_text(request: Request):
     try:
         for index, (segment_text, language) in enumerate(segments):
             if language == "sw":
-                model = os.getenv("HF_TTS_SW_MODEL", "facebook/mms-tts-swh").strip()
+                model = os.getenv("HF_TTS_SW_MODEL", "").strip()
                 voice = None
+                if not model:
+                    generated.append({
+                        "audio_url": None,
+                        "language": language,
+                        "mime_type": None,
+                        "fallback": True,
+                    })
+                    continue
             else:
                 model = os.getenv("HF_TTS_MODEL", "hexgrad/Kokoro-82M").strip()
                 voice = os.getenv("HF_TTS_VOICE", "af_heart").strip() or None
@@ -440,7 +448,7 @@ async def speak_text(request: Request):
             output_path.write_bytes(audio_bytes)
             output_paths.append(output_path)
             generated.append({
-                "audio_url": request.base_url.rstrip("/") + "/voice/audio/" + filename,
+                "audio_url": str(request.base_url).rstrip("/") + "/voice/audio/" + filename,
                 "language": language,
                 "mime_type": mime_type,
             })
@@ -460,7 +468,7 @@ async def speak_text(request: Request):
         "voice": {
             "provider": "huggingface",
             "english_model": os.getenv("HF_TTS_MODEL", "hexgrad/Kokoro-82M"),
-            "swahili_model": os.getenv("HF_TTS_SW_MODEL", "facebook/mms-tts-swh"),
+            "swahili_model": os.getenv("HF_TTS_SW_MODEL", "") or None,
             "available": True,
         },
         "meta": {"build_id": REVELAAI_BUILD_ID, "segment_count": len(generated)},
