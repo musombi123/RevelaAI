@@ -72,7 +72,8 @@ def _voice_sync(
 ):
     # Voice transcription/synthesis invokes separate provider work, so the
     # voice capability uses the same trial/subscription entitlement as AI chat.
-    _, entitlement_error = check_entitlement(
+    _, entitlement_error = await run_in_threadpool(
+        check_entitlement,
         authorization,
         hub="smart_ai",
         feature="voice_generation",
@@ -364,6 +365,115 @@ def _voice_sync(
             "build_id": REVELAAI_BUILD_ID,
             "memory": memory_meta,
         },
+    }
+
+
+@router.post("/voice/speak")
+async def speak_text(request: Request):
+    """Synthesize short, language-tagged speech segments for authenticated voice chat."""
+    if not REVELAAI_ENABLE_HF_TTS:
+        return _error("TTS_DISABLED", "Hosted speech synthesis is not enabled for this deployment.", 503)
+
+    try:
+        payload = await request.json()
+    except Exception:
+        return _error("INVALID_SPEECH_REQUEST", "A JSON speech request is required.", 400)
+
+    raw_segments = payload.get("segments") if isinstance(payload, dict) else None
+    if not isinstance(raw_segments, list) or not raw_segments or len(raw_segments) > 24:
+        return _error("INVALID_SPEECH_SEGMENTS", "Provide between 1 and 24 speech segments.", 400)
+
+    segments: list[tuple[str, str]] = []
+    total_chars = 0
+    for item in raw_segments:
+        if not isinstance(item, dict):
+            return _error("INVALID_SPEECH_SEGMENT", "Each speech segment must contain text and language.", 400)
+        segment_text = str(item.get("text") or "").strip()
+        language = str(item.get("language") or "en").strip().lower()
+        if not segment_text or len(segment_text) > 700 or language not in {"en", "sw"}:
+            return _error("INVALID_SPEECH_SEGMENT", "Speech segments must be 1–700 characters and use en or sw.", 400)
+        total_chars += len(segment_text)
+        segments.append((segment_text, language))
+
+    if total_chars > 6000:
+        return _error("SPEECH_TEXT_TOO_LONG", "The spoken response exceeds the 6,000-character limit.", 413)
+
+    authorization = request.headers.get("Authorization", "")
+    subject, auth_error = await run_in_threadpool(resolve_revelacode_user, authorization)
+    if auth_error is not None:
+        return auth_error
+
+    _, entitlement_error = check_entitlement(
+        authorization,
+        hub="smart_ai",
+        feature="voice_generation",
+    )
+    if entitlement_error is not None:
+        return entitlement_error
+
+    cleanup_generated_files()
+    mime_type = str(os.getenv("HF_TTS_MIME_TYPE", "audio/wav")).strip() or "audio/wav"
+    extension = audio_extension_for_mime(mime_type)
+    generated: list[dict[str, str]] = []
+    output_paths: list[Path] = []
+
+    try:
+        for index, (segment_text, language) in enumerate(segments):
+            if language == "sw":
+                model = os.getenv("HF_TTS_SW_MODEL", "").strip()
+                voice = None
+                if not model:
+                    generated.append({
+                        "audio_url": None,
+                        "text": segment_text,
+                        "language": language,
+                        "mime_type": None,
+                        "fallback": True,
+                    })
+                    continue
+            else:
+                model = os.getenv("HF_TTS_MODEL", "hexgrad/Kokoro-82M").strip()
+                voice = os.getenv("HF_TTS_VOICE", "af_heart").strip() or None
+
+            audio_bytes = await run_in_threadpool(
+                generate_hf_speech,
+                segment_text,
+                model,
+                voice,
+            )
+            if not audio_bytes:
+                raise RuntimeError("Speech provider returned empty audio.")
+
+            filename = f"revelaai_speech_{uuid.uuid4().hex}{extension}"
+            output_path = Path(AUDIO_DIR) / filename
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_bytes(audio_bytes)
+            output_paths.append(output_path)
+            generated.append({
+                "audio_url": str(request.base_url).rstrip("/") + "/voice/audio/" + filename,
+                "language": language,
+                "mime_type": mime_type,
+            })
+    except Exception:
+        for path in output_paths:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        logger.exception("Voice chat speech synthesis failed")
+        return _error("VOICE_SYNTHESIS_FAILED", "Natural speech is temporarily unavailable. The voice client may use its device fallback.", 502)
+
+    mark_core_usage("voice_runtime", "speech_synthesis", "success")
+    return {
+        "status": "success",
+        "audio_segments": generated,
+        "voice": {
+            "provider": "huggingface",
+            "english_model": os.getenv("HF_TTS_MODEL", "hexgrad/Kokoro-82M"),
+            "swahili_model": os.getenv("HF_TTS_SW_MODEL", "") or None,
+            "available": True,
+        },
+        "meta": {"build_id": REVELAAI_BUILD_ID, "segment_count": len(generated)},
     }
 
 
