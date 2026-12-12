@@ -105,4 +105,4 @@ jobs:
           grep -q '"status":"ok"' /tmp/mind-health.json
           status="$(curl --silent --output /tmp/mind-write.json --write-out '%{http_code}' -X POST http://127.0.0.1:18782/v1/mind/feedback -H 'Content-Type: application/json' --data '{}')"
           test "$status" = "503"
-          grep -q 'mind_mutations_disabled' /tmp/mind-write.json
+          grep -q 'core_service_mutations_disabled' /tmp/mind-write.json
