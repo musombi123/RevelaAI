@@ -814,7 +814,7 @@ def test_rss_updated_timestamp_does_not_become_original_publication_date(monkeyp
         "title": "University strike update",
         "link": "https://news.example.org/strike",
         "summary": "Union announcement",
-        "updated": "2026-11-21T08:00:00Z",
+        "updated": (research._now() - timedelta(hours=1)).isoformat(),
         "source": {"title": "Example News"},
     }]
     monkeypatch.setattr(research, "_request", lambda *args, **kwargs: response)
