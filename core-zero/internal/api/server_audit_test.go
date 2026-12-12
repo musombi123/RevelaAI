@@ -8,6 +8,7 @@ import (
 )
 
 func TestAuditVerifyEndpointRequiresAdminAndDetectsTampering(t *testing.T) {
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
 	k, h := newTestServer(t)
 	if err := k.Audit("before_test", "test", "subject", "ok", nil); err != nil {
