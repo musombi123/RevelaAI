@@ -606,7 +606,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
     provider_status = result.get("provider_status_code")
     failure_status = (
         413
-        if failure_code in {"gemini_input_too_large", "gemini_context_chunk_limit", "chat_input_too_large"}
+        if failure_code in {"gemini_input_too_large", "gemini_context_chunk_limit", "chat_input_too_large", "chat_input_requires_fewer_sections"}
         else 429
         if provider_status == 429
         else 502
