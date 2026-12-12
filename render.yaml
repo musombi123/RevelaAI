@@ -221,12 +221,7 @@ services:
       # Ed25519 seed from this generated high-entropy Render secret.
       - key: GENESIS_SIGNING_KEY
         generateValue: true
-      - key: GENESIS_MODEL_BASE_URL
-        sync: false
-      - key: GENESIS_MODEL_NAME
-        sync: false
-      - key: GENESIS_MODEL_API_KEY
-        sync: false
+      # Genesis is explicitly offline/model-free in this deployment.
       - key: GENESIS_OFFLINE
         value: "true"
 
@@ -255,6 +250,4 @@ services:
       # Generated changes remain review-only; automatic merge is never enabled.
       - key: MIND_AUTO_EVOLVE
         value: "true"
-      # Optional provider credential; Mind remains model-free without it.
-      - key: REVELACODE_PROVIDER_KEY
-        sync: false
+      # Mind runs model-free; no external provider credential is required.
