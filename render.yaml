@@ -251,6 +251,10 @@ services:
           type: web
           name: genesis-core-one-free
           envVarKey: RENDER_EXTERNAL_URL
+      # Enable the bounded daily Mirror → Mutator → Judge proposal cycle.
+      # Generated changes remain review-only; automatic merge is never enabled.
+      - key: MIND_AUTO_EVOLVE
+        value: "true"
       # Optional provider credential; Mind remains model-free without it.
       - key: REVELACODE_PROVIDER_KEY
         sync: false
