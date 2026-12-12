@@ -450,7 +450,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
     education_terms = (
         "teacher", "teaching", "school", "class", "classroom", "lesson",
         "timetable", "subject", "students", "student", "assignment",
-        "assessment", "elimu", "cbc", "kneC",
+        "assessment", "elimu", "cbc", "knec",
     )
     education_context_enabled = (
         str(interaction.get("hub") or "").lower() == "elimu"
