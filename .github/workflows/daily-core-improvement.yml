@@ -1,0 +1,89 @@
+name: Daily Core-Zero to Core-Two Improvement Cycle
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: daily-core-improvement
+  cancel-in-progress: false
+
+jobs:
+  verify-and-propose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout complete RevelaAI repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache: false
+
+      - name: Test Core-Zero
+        run: |
+          go -C core-zero test -race ./...
+          go -C core-zero vet ./...
+          go -C core-zero build ./cmd/...
+
+      - name: Test Core-One Genesis
+        run: |
+          go -C core-one test -race ./...
+          go -C core-one vet ./...
+          go -C core-one build ./cmd/...
+
+      - name: Test Core-Two Infinite Mind
+        run: |
+          go -C core-two test -race ./...
+          go -C core-two vet ./...
+          go -C core-two build ./cmd/...
+
+      - name: Run one bounded daily Mirror-Mutator-Judge cycle
+        env:
+          MIND_AUTO_EVOLVE: "true"
+        run: |
+          go -C core-two run ./cmd/revela-mind -once -repo-root .
+
+      - name: Preserve daily proposal evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-improvement-evidence-${{ github.run_id }}
+          path: |
+            core-two/evolutions/
+            core-two/mutations/
+            core-two/metrics/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Open a review pull request for generated proposals
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          git add -A -- core-two/evolutions core-two/mutations core-two/metrics 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "No new proposal artifacts were produced; no pull request is needed."
+            exit 0
+          fi
+          BRANCH="mind/daily-${RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${BRANCH}"
+          git commit -m "chore(mind): daily Core-Two improvement proposal"
+          git push origin "${BRANCH}"
+          gh pr create \
+            --base main \
+            --head "${BRANCH}" \
+            --title "Daily Core-Two improvement proposal" \
+            --body "Automated daily evidence and proposal output from Core-Two. Core-Zero, Core-One and Core-Two tests, vet and command builds passed before this proposal was staged. This PR contains review artifacts only; it does not modify production source, auto-merge, or deploy anything."
