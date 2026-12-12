@@ -5,9 +5,6 @@ import json
 import logging
 import os
 import time
-from urllib.parse import quote
-
-import requests
 from typing import Any, Mapping
 
 from fastapi import APIRouter, Request
@@ -15,7 +12,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from ai.intent_router import classify_intent
-from ai.ai_client import GEMINI_API_BASE_URL, GEMINI_API_KEY, GEMINI_ENABLED, GEMINI_MODEL, get_gemini_headers
+from ai.ai_client import GEMINI_API_KEY, GEMINI_ENABLED, GEMINI_MODEL, ask_gemini
 from ai.usect_zero_tools import select_tool_for_message
 from ai.core_mesh import core_mesh_operator_allowed
 from ai.gemini_tool_gateway import requires_automation_entitlement
@@ -645,7 +642,7 @@ async def chat_no_slash(request: Request):
 
 
 def _generate_chat_title_sync(prompt: str, answer: str) -> str:
-    """Ask the configured text model for a concise title describing the chat's main objective."""
+    """Ask the configured Gemini client for a concise title, including its model fallback."""
     if not GEMINI_ENABLED or not GEMINI_API_KEY or not GEMINI_MODEL:
         raise RuntimeError("The title-generation model is not configured.")
     instruction = (
@@ -655,31 +652,17 @@ def _generate_chat_title_sync(prompt: str, answer: str) -> str:
         "Prefer the underlying task or subject over incidental details. Return only the title.\n\n"
         "USER REQUEST:\n" + prompt[:3500] + "\n\nASSISTANT RESPONSE:\n" + answer[:2500]
     )
-    url = f"{GEMINI_API_BASE_URL.rstrip('/')}/{quote(GEMINI_MODEL, safe='')}:generateContent"
-    response = requests.post(
-        url,
-        headers=get_gemini_headers(),
-        json={
-            "contents": [{"role": "user", "parts": [{"text": instruction}]}],
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 48},
-        },
-        timeout=(8, 25),
+    result = ask_gemini(
+        instruction,
+        system_prompt="You generate short, accurate conversation titles. Return only the title.",
     )
-    if not response.ok:
-        raise RuntimeError(f"Title model returned HTTP {response.status_code}.")
-    body = response.json()
-    candidates = body.get("candidates") if isinstance(body, dict) else None
-    parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-    title = " ".join(
-        str(part.get("text") or "").strip()
-        for part in parts if isinstance(part, dict)
-    ).strip().strip('"').strip()
-    title = " ".join(title.replace("\n", " ").split())
-    title = title[:72].strip(" .:-")
+    if not isinstance(result, dict) or not result.get("success"):
+        raise RuntimeError("The configured Gemini title provider could not complete the request.")
+    title = " ".join(str(result.get("response") or "").replace("\n", " ").split())
+    title = title.strip('"').strip()[:72].strip(" .:-")
     if not title:
         raise RuntimeError("The title model returned an empty title.")
     return title
-
 
 @router.post("/title")
 async def generate_chat_title(request: Request):
