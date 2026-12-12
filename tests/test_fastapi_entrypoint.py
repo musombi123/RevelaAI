@@ -203,7 +203,7 @@ def test_native_fastapi_routes_preserve_trusted_origin_cors() -> None:
     )
     assert response.status_code == 200
     assert response.headers.get("Access-Control-Allow-Origin") == "https://revelacode.co.ke"
-    assert "Authorization" in response.headers.get("Access-Control-Allow-Headers", "")
+    assert "authorization" in response.headers.get("Access-Control-Allow-Headers", "").lower()
 
 
 def test_untrusted_origin_is_not_reflected_by_native_fastapi_routes() -> None:
