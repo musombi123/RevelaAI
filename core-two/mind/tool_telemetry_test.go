@@ -82,7 +82,7 @@ func TestTelemetryEndpointAcceptsAuthenticatedMetadataOnly(t *testing.T) {
 	body, err := json.Marshal(payload)
 	if err != nil { t.Fatal(err) }
 	request := httptest.NewRequest(http.MethodPost, "/v1/mind/telemetry/events", strings.NewReader(string(body)))
-	request.Header.Set("X-Mind-Token", "test-only-token")
+	request.Header.Set("X-RevelaAI-Service-Token", "test-only-token")
 	response := httptest.NewRecorder()
 	service.ServeHTTP(response, request)
 	if response.Code != http.StatusCreated {
@@ -241,7 +241,7 @@ func TestImprovementMetricsUseTelemetryWithoutLegacyMetricsFile(t *testing.T) {
 		}
 	}
 	request := httptest.NewRequest(http.MethodGet, "/v1/mind/tools/sample_tool/improvement", nil)
-	request.Header.Set("X-Mind-Token", "test-only-token")
+	request.Header.Set("X-RevelaAI-Service-Token", "test-only-token")
 	response := httptest.NewRecorder()
 	service.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
