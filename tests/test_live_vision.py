@@ -351,3 +351,53 @@ def test_shamba_soil_never_turns_bare_soil_colour_into_ph(client, monkeypatch, v
     assert "Never infer soil pH" in system
     assert captured["generationConfig"]["responseMimeType"] == "application/json"
     assert data["mediaRetained"] is False
+
+
+def test_shamba_crop_stage_returns_structured_development_observation(client, monkeypatch, valid_image_payload):
+    monkeypatch.setattr(vision_routes, "authenticate_identity", _authenticate_as("verified-user"))
+    monkeypatch.setattr(vision_routes, "GEMINI_ENABLED", True)
+    monkeypatch.setattr(vision_routes, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(vision_routes, "GEMINI_MODEL", "test-vision-model")
+    monkeypatch.setattr(vision_routes, "get_gemini_headers", lambda: {"x-goog-api-key": "test-key"})
+    analysis = {
+        "diagnostic_type": "crop_stage",
+        "summary": "Young maize plants are visibly established.",
+        "visible_stage": "Early vegetative growth",
+        "stage_match": {"matches_farmer_record": True, "rationale": "Several established leaves are visible."},
+        "observations": ["Green leaves and upright stems are visible."],
+        "visible_stress": [],
+        "growth_indicators": ["Multiple true leaves are present."],
+        "recommendations": ["Continue monitoring plant population and soil moisture."],
+        "confidence": {"level": "medium", "rationale": "The image is clear but shows only a small area."},
+        "limitations": ["The image cannot establish soil nutrient levels."],
+    }
+
+    class MockResponse:
+        ok = True
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"candidates": [{"content": {"parts": [{"text": json.dumps(analysis)}]}}]}
+
+    captured = {}
+    def mock_post(url, **kwargs):
+        captured.update(kwargs["json"])
+        return MockResponse()
+
+    monkeypatch.setattr(vision_routes.requests, "post", mock_post)
+    valid_image_payload.update({
+        "hub": "shamba",
+        "analysisType": "crop_stage",
+        "analysisContext": {"farm_name": "Namarambi", "crop_name": "Maize", "growth_stage": "germination"},
+        "prompt": "Assess visible crop development.",
+    })
+
+    response = client.post("/api/vision/analyze", json=valid_image_payload)
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["analysisType"] == "crop_stage"
+    assert data["analysis"]["visible_stage"] == "Early vegetative growth"
+    assert captured["generationConfig"]["responseMimeType"] == "application/json"
+    assert "crop-stage" in captured["systemInstruction"]["parts"][0]["text"].lower()
