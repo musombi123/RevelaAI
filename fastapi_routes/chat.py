@@ -23,7 +23,10 @@ from revelai.core.agi_manifest import get_self_description_answer
 from services.ai_service import process_message
 from services.memory_store import _record_messages, memories
 from fastapi_routes.auth import authenticate_identity
-from fastapi_routes.platform_hubs import (\n    load_authoritative_user_context,\n    load_authoritative_elimu_staff_context,\n)
+from fastapi_routes.platform_hubs import (
+    load_authoritative_user_context,
+    load_authoritative_elimu_staff_context,
+)
 from services.revenue_entitlements import check_entitlement
 from services.user_preferences import (
     build_user_preferences_context,
