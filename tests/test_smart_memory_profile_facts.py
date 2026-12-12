@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ai import memory_store
+from services import memory_store
 
 
 class CaptureCollection:
