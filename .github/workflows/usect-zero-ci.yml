@@ -30,6 +30,8 @@ permissions:
 jobs:
   go-core:
     runs-on: ubuntu-latest
+    env:
+      REVELAAI_CORE_SERVICE_TOKEN: test-admin-token-123
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
