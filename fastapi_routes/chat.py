@@ -502,7 +502,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
             legend_result = None
             # Verified Legend procedures get first refusal for ordinary text requests.
             # Action/image requests stay in the existing capability/action pipeline.
-            if intent not in {"image_generation", "image", "visual_generation"}:
+            if len(guardian_plan.units) <= 1 and intent not in {"image_generation", "image", "visual_generation"}:
                 try:
                     from ai.legend_bridge import generate_verified
                     legend_result = generate_verified(message)
