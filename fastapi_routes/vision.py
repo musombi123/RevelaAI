@@ -253,7 +253,7 @@ def _analyze_sync(payload: dict[str, Any], headers: Mapping[str, str]):
     requested_hub = str(payload.get("hub") or "smart_ai").strip().lower()
     if requested_hub == "shamba":
         entitlement_hub = "shamba"
-        entitlement_feature = "advanced_analytics"
+        entitlement_feature = "crop_stage_analysis"
     elif requested_hub in {"smart_ai", "smartai"}:
         entitlement_hub = "smart_ai"
         entitlement_feature = "vision_analysis"
