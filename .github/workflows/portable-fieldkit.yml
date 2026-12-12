@@ -137,6 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           engine="portable/bin/linux-amd64/revela-field"
+          export REVELAAI_CORE_SERVICE_TOKEN="$(openssl rand -hex 32)"
           chmod +x "$engine"
           "$engine" doctor
           "$engine" simulate --scenario vpn-observation --finding-out "$RUNNER_TEMP/field-finding.json"
