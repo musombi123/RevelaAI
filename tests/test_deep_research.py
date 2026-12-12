@@ -1455,11 +1455,16 @@ def test_paid_provider_query_budget_does_not_reduce_keyless_discovery(monkeypatc
     def providers_for(query, *args, **kwargs):
         return [
             ("tavily", lambda: (tavily_queries.append(query) or [])),
-            ("serpapi", lambda: (serpapi_queries.append(query) or [])),
+            ("serpapi", lambda: (_ for _ in ()).throw(AssertionError("SerpAPI must run only through the bounded fallback"))),
             ("gdelt", lambda: (free_queries.append(query) or [])),
         ]
 
+    def fake_serpapi(query, country, news, limit):
+        serpapi_queries.append(query)
+        return []
+
     monkeypatch.setattr(research, "_provider_functions", providers_for)
+    monkeypatch.setattr(research, "_serpapi", fake_serpapi)
     monkeypatch.setattr(research, "_record_provider_result", lambda *args, **kwargs: None)
     monkeypatch.setattr(research, "_provider_circuit_open", lambda _provider: False)
 
