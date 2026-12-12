@@ -242,7 +242,7 @@ def resolve_research_location(
     # Swahili requests where a preposition may not precede the place name.
     if not explicit_city:
         for city_name in sorted(_CITY_COUNTRY, key=len, reverse=True):
-            if re.search(rf"\\b{re.escape(city_name)}\\b", str(query or ""), re.I):
+            if re.search(rf"\b{re.escape(city_name)}\b", str(query or ""), re.I):
                 explicit_city = city_name
                 break
     # For other proper-noun places, scan all prepositional matches and skip
