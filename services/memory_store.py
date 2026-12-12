@@ -187,12 +187,13 @@ def _remember_best_things(user_oid: ObjectId, text: str) -> int:
         ],
         "education": [
             r"\bmy course is\s+([^.!?\n]{2,100})",
-            r"\bi am studying\s+([^.!?\n]{2,100})",
-            r"\bi study\s+([^.!?\n]{2,100})",
+            r"\bi am studying (?!at\b)([^.!?\n]{2,100})",
+            r"\bi study (?!at\b)([^.!?\n]{2,100})",
         ],
         "institution": [
             r"\bmy (?:school|university|college|institution) is\s+([^.!?\n]{2,100})",
             r"\bi (?:study|attend) at\s+([^.!?\n]{2,100})",
+            r"\bi am studying at\s+([^.!?\n]{2,100})",
         ],
         "projects": [
             r"\bmy (?:current )?project is\s+([^.!?\n]{3,140})",
