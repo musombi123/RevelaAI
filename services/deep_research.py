@@ -1252,6 +1252,10 @@ def _run_search_batch(
                 _record_provider_result(name, success=True)
                 if isinstance(found, list):
                     raw.extend(found)
+                    # An empty successful response is still a no-results
+                    # outcome; use SerpAPI only for this query as fallback.
+                    if name == "tavily" and not found:
+                        tavily_fallback_queries.add(query)
                 elif name == "tavily":
                     tavily_fallback_queries.add(query)
             except requests.HTTPError as exc:
