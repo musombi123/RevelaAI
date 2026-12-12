@@ -72,19 +72,22 @@ jobs:
           export USECT_ZERO_ADMIN_TOKEN="$(openssl rand -hex 32)"
           export GENESIS_ADMIN_TOKEN="$(openssl rand -hex 32)"
           export MIND_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          export REVELAAI_CORE_SERVICE_TOKEN="$(openssl rand -hex 32)"
           export USECT_ZERO_BASE_URL="http://127.0.0.1:8780"
           export GENESIS_BASE_URL="http://127.0.0.1:8781"
           export USECT_ZERO_DATA_DIR="$RUNNER_TEMP/revela-zero-data"
           mkdir -p "$USECT_ZERO_DATA_DIR"
+          set -m
           "$RUNNER_TEMP/revela-stack" --daemon -repo-root "$scratch" >"$RUNNER_TEMP/revela-stack.log" 2>&1 &
           pid=$!
           cleanup() {
-            kill -INT "$pid" 2>/dev/null || true
+            # Stop the supervisor and all three child cores as one isolated process group.
+            kill -INT -- "-$pid" 2>/dev/null || true
             for attempt in $(seq 1 10); do
               if ! kill -0 "$pid" 2>/dev/null; then break; fi
               sleep 1
             done
-            kill "$pid" 2>/dev/null || true
+            kill -- "-$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
             cat "$RUNNER_TEMP/revela-stack.log"
           }
@@ -136,6 +139,10 @@ jobs:
         run: |
           set -euo pipefail
           engine="portable/bin/linux-amd64/revela-field"
+          export USECT_ZERO_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          export GENESIS_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          export MIND_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          export REVELAAI_CORE_SERVICE_TOKEN="$(openssl rand -hex 32)"
           chmod +x "$engine"
           "$engine" doctor
           "$engine" simulate --scenario vpn-observation --finding-out "$RUNNER_TEMP/field-finding.json"
@@ -288,6 +295,7 @@ jobs:
       - name: Smoke-test the Windows USB supervisor on loopback
         shell: pwsh
         run: |
+          $env:REVELAAI_CORE_SERVICE_TOKEN = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
           $engine = (Resolve-Path "portable\bin\windows-amd64\revela-field.exe").Path
           & $engine doctor
           & $engine simulate --scenario vpn-observation --finding-out "$env:RUNNER_TEMP\field-vpn-finding.json"

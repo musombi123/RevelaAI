@@ -8,6 +8,7 @@ import (
 )
 
 func TestAuditVerifyEndpointRequiresAdminAndDetectsTampering(t *testing.T) {
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
 	k, h := newTestServer(t)
 	if err := k.Audit("before_test", "test", "subject", "ok", nil); err != nil {
@@ -19,7 +20,7 @@ func TestAuditVerifyEndpointRequiresAdminAndDetectsTampering(t *testing.T) {
 		t.Fatalf("verification endpoint should require admin auth: status=%d body=%v", code, body)
 	}
 
-	headers := map[string]string{"X-Admin-Token": testAdminToken}
+	headers := map[string]string{"X-RevelaAI-Service-Token": testAdminToken}
 	code, body = call(t, h, http.MethodGet, "/v1/audit/verify", "", headers)
 	if code != http.StatusOK || body["verified"] != true {
 		t.Fatalf("valid audit chain should verify: status=%d body=%v", code, body)

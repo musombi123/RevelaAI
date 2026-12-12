@@ -130,6 +130,37 @@ func validSelectionEvaluation(evaluation CandidateEvaluation) bool {
 	return true
 }
 
+// RunOnce executes exactly one scheduled Mirror → Mutator → Judge cycle.
+ // With MIND_AUTO_EVOLVE enabled it stages a bounded proposal for owner review;
+ // otherwise it performs a read-only Mirror scan. It never merges or deploys.
+ func (s *Service) RunOnce(ctx context.Context) error {
+	if s == nil {
+		return errors.New("Core-Two service is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if daemonAutoEvolveEnabled() {
+		_, err := s.Evolve(ctx, EvolveRequest{
+			ToolName:  "offline_vault_fixture",
+			Objective: "improve offline_vault graph traversal efficiency",
+		})
+		if errors.Is(err, ErrNoQualifiedMutation) {
+			s.publish("evolution_no_qualified_candidate", map[string]any{
+				"proposal_created": false,
+				"automatic_merge":  false,
+			})
+			return nil
+		}
+		return err
+	}
+	_, err := s.Scan(ctx)
+	return err
+}
+
 // RunDaemon periodically records evidence and, when explicitly enabled,
 // stages a proposal for human review.
 //

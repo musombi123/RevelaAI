@@ -26,6 +26,7 @@ func main() {
 	repoRoot := flag.String("repo-root", "..", "repository root containing core-zero, core-one, and core-two")
 	listen := flag.String("listen", "127.0.0.1:8782", "Mind HTTP listener; loopback is the safe default")
 	daemon := flag.Bool("daemon", false, "run the 24-hour Mirror → Mutator → Judge cycle")
+	once := flag.Bool("once", false, "run one Mirror → Mutator → Judge cycle and exit")
 	interval := flag.Duration("interval", 24*time.Hour, "daemon cycle interval; default 24h")
 	flag.Parse()
 
@@ -42,6 +43,13 @@ func main() {
 	if err != nil { log.Fatal(err) }
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *once {
+		if err := service.RunOnce(ctx); err != nil {
+			log.Fatalf("Mind daily cycle failed: %v", err)
+		}
+		fmt.Fprintln(os.Stderr, "Mind daily cycle completed.")
+		return
+	}
 	if *daemon { go service.RunDaemon(ctx, *interval) }
 	server := &http.Server{Addr:*listen, Handler:service.WithTelemetry(service), ReadHeaderTimeout:5*time.Second, ReadTimeout:30*time.Second, WriteTimeout:0, IdleTimeout:60*time.Second, MaxHeaderBytes:1<<20}
 	go func(){ <-ctx.Done(); shutdown,cancel:=context.WithTimeout(context.Background(),8*time.Second); defer cancel(); _=server.Shutdown(shutdown) }()

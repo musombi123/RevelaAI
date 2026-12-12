@@ -103,7 +103,6 @@ def test_execution_uses_shared_gateway_credential_and_redacts_repository_root(mo
         "GET",
         "/v1/scan",
         body=None,
-        api_key=None,
         admin=False,
         gateway_scope="scan:read",
     )
@@ -134,7 +133,7 @@ def test_tool_uses_gateway_identity_without_provider_or_developer_key(monkeypatc
     tools.execute_tool("scan")
 
     assert core_call.call_args.kwargs["admin"] is False
-    assert core_call.call_args.kwargs["api_key"] is None
+    assert "api_key" not in core_call.call_args.kwargs
     assert core_call.call_args.kwargs["gateway_scope"] == "scan:read"
 
 
