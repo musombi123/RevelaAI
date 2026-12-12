@@ -148,6 +148,13 @@ func validSelectionEvaluation(evaluation CandidateEvaluation) bool {
 			ToolName:  "offline_vault_fixture",
 			Objective: "improve offline_vault graph traversal efficiency",
 		})
+		if errors.Is(err, ErrNoQualifiedMutation) {
+			s.publish("evolution_no_qualified_candidate", map[string]any{
+				"proposal_created": false,
+				"automatic_merge":  false,
+			})
+			return nil
+		}
 		return err
 	}
 	_, err := s.Scan(ctx)
