@@ -15,7 +15,7 @@ func TestDeviceEnrollmentAndImmediateRevocation(t *testing.T) {
 
 	body := `{"name":"ESP32 test board","serial_port":"/dev/ttyUSB0","scopes":["device:read","device:act"],"tier":1,"ttl_hours":24,"confirmation":"ENROLL_DEVICE"}`
 	code, response := call(t, h, http.MethodPost, "/v1/devices/enroll", body, map[string]string{
-		"X-Admin-Token": testAdminToken,
+		"X-RevelaAI-Service-Token": testAdminToken,
 		"Content-Type": "application/json",
 	})
 	if code != http.StatusCreated {
@@ -35,7 +35,7 @@ func TestDeviceEnrollmentAndImmediateRevocation(t *testing.T) {
 	}
 
 	code, response = call(t, h, http.MethodPost, "/v1/devices/"+id+"/revoke", `{"confirmation":"REVOKE_DEVICE"}`, map[string]string{
-		"X-Admin-Token": testAdminToken,
+		"X-RevelaAI-Service-Token": testAdminToken,
 		"Content-Type": "application/json",
 	})
 	if code != http.StatusOK {
@@ -54,7 +54,7 @@ func TestGlobalKillSwitchEndpointRevokesTierOneAndTwo(t *testing.T) {
 	tier2, token2 := enrollTestAPIRegistryDevice(t, h, "ESP32 tier two", "/dev/ttyUSB2", 2)
 
 	code, response := call(t, h, http.MethodPost, "/v1/supervisor/kill-switch", `{"enabled":true,"confirmation":"ACTIVATE_GLOBAL_KILL_SWITCH"}`, map[string]string{
-		"X-Admin-Token": testAdminToken,
+		"X-RevelaAI-Service-Token": testAdminToken,
 		"Content-Type": "application/json",
 	})
 	if code != http.StatusOK || response["kill_switch_active"] != true {
