@@ -9,6 +9,7 @@ import (
 )
 
 func TestDeviceEnrollmentAndImmediateRevocation(t *testing.T) {
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
 	_, h := newTestServer(t)
 
@@ -46,6 +47,7 @@ func TestDeviceEnrollmentAndImmediateRevocation(t *testing.T) {
 }
 
 func TestGlobalKillSwitchEndpointRevokesTierOneAndTwo(t *testing.T) {
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", testAdminToken)
 	t.Setenv("USECT_ZERO_ADMIN_TOKEN", testAdminToken)
 	_, h := newTestServer(t)
 	tier1, token1 := enrollTestAPIRegistryDevice(t, h, "ESP32 tier one", "/dev/ttyUSB1", 1)
