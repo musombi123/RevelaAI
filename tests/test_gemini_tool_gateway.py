@@ -73,7 +73,7 @@ def test_draft_feature_is_blocked_before_generator_when_entitlement_is_missing(m
     monkeypatch.setattr(
         gateway,
         "_automation_entitlement",
-        lambda _authorization: {
+        lambda _authorization, request_id="": {
             "status": "blocked",
             "executed": False,
             "reason": "automation_entitlement_required",
@@ -98,7 +98,7 @@ def test_draft_feature_is_blocked_before_generator_when_entitlement_is_missing(m
 
 def test_draft_feature_returns_review_only_scaffold(monkeypatch):
     marks = []
-    monkeypatch.setattr(gateway, "_automation_entitlement", lambda _authorization: None)
+    monkeypatch.setattr(gateway, "_automation_entitlement", lambda _authorization, request_id="": None)
     monkeypatch.setattr(gateway, "_mark", lambda core, operation, status: marks.append((core, operation, status)))
     monkeypatch.setattr(
         "meta_engineer.generator.generate_feature",
@@ -162,7 +162,7 @@ def test_core_evolve_proposal_is_not_misreported_as_core_two_usage(monkeypatch):
             return FakeProposal()
 
     monkeypatch.setattr(gateway, "_operator_allowed", lambda _user_id: True)
-    monkeypatch.setattr(gateway, "_automation_entitlement", lambda _authorization: None)
+    monkeypatch.setattr(gateway, "_automation_entitlement", lambda _authorization, request_id="": None)
     monkeypatch.setattr(gateway, "_mark", lambda core, operation, status: marks.append((core, operation, status)))
     monkeypatch.setattr("core_evolve.engine.EvolutionEngine", FakeEngine)
 
@@ -241,7 +241,7 @@ def test_read_only_tools_are_exposed_only_for_research_or_status_requests():
 
 def test_hardware_lab_prototype_is_review_only_and_entitlement_gated(monkeypatch):
     marks = []
-    monkeypatch.setattr(gateway, "_automation_entitlement", lambda _authorization: None)
+    monkeypatch.setattr(gateway, "_automation_entitlement", lambda _authorization, request_id="": None)
     monkeypatch.setattr(gateway, "_mark", lambda core, operation, status: marks.append((core, operation, status)))
     monkeypatch.setattr(
         "revelai.sci_core.hardware_lab.build_prototype",
@@ -269,7 +269,7 @@ def test_hardware_lab_prototype_is_review_only_and_entitlement_gated(monkeypatch
 
 
 def test_disaster_diagnostic_is_operator_only_and_excludes_live_throttle_simulation(monkeypatch):
-    monkeypatch.setattr(gateway, "_automation_entitlement", lambda _authorization: None)
+    monkeypatch.setattr(gateway, "_automation_entitlement", lambda _authorization, request_id="": None)
     monkeypatch.setattr(gateway, "_operator_allowed", lambda _user_id: False)
     result = gateway._dispatch_gemini_tool_impl(
         "revelaai_disaster_diagnostic",

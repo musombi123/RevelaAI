@@ -249,5 +249,5 @@ services:
       # Enable the bounded daily Mirror → Mutator → Judge proposal cycle.
       # Generated changes remain review-only; automatic merge is never enabled.
       - key: MIND_AUTO_EVOLVE
-        value: "true"
+        value: "false"
       # Mind runs model-free; no external provider credential is required.

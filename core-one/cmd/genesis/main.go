@@ -369,8 +369,8 @@ func validateServerConfiguration(
 		return nil
 	}
 
-	if strings.TrimSpace(os.Getenv("GENESIS_ADMIN_TOKEN")) == "" {
-		return errors.New("remote listen addresses require GENESIS_ADMIN_TOKEN")
+	if strings.TrimSpace(os.Getenv("REVELAAI_CORE_SERVICE_TOKEN")) == "" {
+		return errors.New("remote listen addresses require REVELAAI_CORE_SERVICE_TOKEN")
 	}
 
 	if tlsEnabled {
