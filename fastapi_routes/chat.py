@@ -502,8 +502,8 @@ def _generate_chat_title_sync(prompt: str, answer: str) -> str:
     title = " ".join(
         str(part.get("text") or "").strip()
         for part in parts if isinstance(part, dict)
-    ).strip().strip('"\\' \\n')
-    title = " ".join(title.replace("\\n", " ").split())
+    ).strip().strip('"').strip()
+    title = " ".join(title.replace("\n", " ").split())
     title = title[:72].strip(" .:-")
     if not title:
         raise RuntimeError("The title model returned an empty title.")
