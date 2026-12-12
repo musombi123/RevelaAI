@@ -31,7 +31,7 @@ jobs:
 
       - name: Test Core-Zero
         run: |
-          go -C core-zero test -race ./...
+          REVELAAI_CORE_SERVICE_TOKEN=test-admin-token-123 go -C core-zero test -race ./...
           go -C core-zero vet ./...
           go -C core-zero build ./cmd/...
 
@@ -43,7 +43,7 @@ jobs:
 
       - name: Test Core-Two Infinite Mind
         run: |
-          go -C core-two test -race ./...
+          REVELAAI_CORE_SERVICE_TOKEN=test-only-token go -C core-two test -race ./...
           go -C core-two vet ./...
           go -C core-two build ./cmd/...
 
@@ -51,7 +51,7 @@ jobs:
         env:
           MIND_AUTO_EVOLVE: "true"
         run: |
-          go -C core-two run ./cmd/revela-mind -once -repo-root .
+          go -C core-two run ./cmd/revela-mind -once -repo-root ..
 
       - name: Preserve daily proposal evidence
         if: always()
