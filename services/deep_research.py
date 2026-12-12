@@ -34,6 +34,26 @@ USER_AGENT = os.getenv("REVELAAI_WEB_USER_AGENT", "RevelaAI/3.0 (+public researc
 
 _PROVIDER_STATE: dict[str, dict[str, Any]] = {}
 _PROVIDER_STATE_LOCK = threading.Lock()
+_PROVIDER_NEXT_SLOT: dict[str, float] = {}
+_PROVIDER_SLOT_LOCK = threading.Lock()
+
+
+def _wait_for_provider_slot(provider: str) -> None:
+    """Apply a bounded per-provider request interval across concurrent workers."""
+    try:
+        interval = float(os.getenv("REVELAAI_PROVIDER_MIN_INTERVAL", "0.25"))
+    except (TypeError, ValueError):
+        interval = 0.25
+    interval = max(0.0, min(interval, 10.0))
+    if interval <= 0:
+        return
+    with _PROVIDER_SLOT_LOCK:
+        now = time.monotonic()
+        next_slot = _PROVIDER_NEXT_SLOT.get(provider, now)
+        delay = max(0.0, next_slot - now)
+        _PROVIDER_NEXT_SLOT[provider] = max(now, next_slot) + interval
+    if delay:
+        time.sleep(delay)
 
 
 def _provider_circuit_open(provider: str) -> bool:
@@ -218,6 +238,13 @@ def resolve_research_location(
         ):
             explicit_city = city_name
             break
+    # Also recognize a known city named directly after a topic phrase, as in
+    # Swahili requests where a preposition may not precede the place name.
+    if not explicit_city:
+        for city_name in sorted(_CITY_COUNTRY, key=len, reverse=True):
+            if re.search(rf"\\b{re.escape(city_name)}\\b", str(query or ""), re.I):
+                explicit_city = city_name
+                break
     # For other proper-noun places, scan all prepositional matches and skip
     # temporal filler; never treat the first "in the last..." as a city.
     if not explicit_city:
@@ -771,6 +798,7 @@ def _serpapi(query: str, country: str, news: bool, limit: int) -> list[dict]:
     key = str(os.getenv("SERPAPI_API_KEY") or os.getenv("SERPAPI_KEY") or "").strip()
     if not key:
         return []
+    _wait_for_provider_slot("serpapi")
     params = {"engine": "google_news" if news else "google", "q": query, "api_key": key,
               "hl": _country_language(country), "num": min(limit, 10), "no_cache": "true"}
     if country and country != "GLOBAL":
@@ -1224,8 +1252,6 @@ def _run_search_batch(
                 _record_provider_result(name, success=True)
                 if isinstance(found, list):
                     raw.extend(found)
-                    if name == "tavily" and not found:
-                        tavily_fallback_queries.add(query)
                 elif name == "tavily":
                     tavily_fallback_queries.add(query)
             except requests.HTTPError as exc:
@@ -1389,7 +1415,7 @@ def run_deep_research(
                  "country": resolved["country"], "region": resolved.get("region"), "city": resolved.get("city")},
                 {"stage": "planning_queries", "status": "completed", "query_count": len(plan["queries"])}]
     all_raw, all_errors, all_attempted = [], [], []
-    first_batch = plan["queries"][:min(5 if deep_mode else 4, len(plan["queries"]))]
+    first_batch = plan["queries"][:min(6 if deep_mode else 4, len(plan["queries"]))]
     batch_limit = min(max(3, limit), 12 if deep_mode else 10)
     if is_news or is_current:
         raw, errors, attempted = _run_search_batch(
