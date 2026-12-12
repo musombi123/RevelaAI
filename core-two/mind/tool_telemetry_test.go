@@ -38,6 +38,7 @@ func telemetryEvents(tool, hash string, count, failures int, includeReplay bool)
 }
 
 func TestTelemetryEndpointRejectsUnauthenticatedWrites(t *testing.T) {
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-only-token")
 	_, service := newTestRepository(t)
 	t.Setenv("MIND_ADMIN_TOKEN", "test-only-token")
 	payload := ToolTelemetryEvent{
@@ -65,6 +66,7 @@ func TestTelemetryEndpointRejectsUnauthenticatedWrites(t *testing.T) {
 }
 
 func TestTelemetryEndpointAcceptsAuthenticatedMetadataOnly(t *testing.T) {
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-only-token")
 	_, service := newTestRepository(t)
 	t.Setenv("MIND_ADMIN_TOKEN", "test-only-token")
 	payload := ToolTelemetryEvent{
@@ -229,6 +231,7 @@ func TestCanaryAndHumanFeedbackUseIndependentRankingEntries(t *testing.T) {
 
 
 func TestImprovementMetricsUseTelemetryWithoutLegacyMetricsFile(t *testing.T) {
+	t.Setenv("REVELAAI_CORE_SERVICE_TOKEN", "test-only-token")
 	_, service := newTestRepository(t)
 	t.Setenv("MIND_ADMIN_TOKEN", "test-only-token")
 	version := strings.Repeat("a", 64)
