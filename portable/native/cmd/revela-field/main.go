@@ -958,6 +958,8 @@ func runCoreStart(args []string) error {
 	if err != nil { return err }
 	mindToken, err := randomSecret()
 	if err != nil { return err }
+	serviceToken, err := randomSecret()
+	if err != nil { return err }
 
 	logDir := filepath.Join(root, "data", "logs")
 	zeroDataDir := filepath.Join(root, "data", "runtime", "core-zero")
@@ -968,6 +970,9 @@ func runCoreStart(args []string) error {
 	}
 
 	overrides := map[string]string{
+		// The three local cores share one ephemeral gateway credential. It is
+		// passed only to child processes and is never written to the USB or logs.
+		"REVELAAI_CORE_SERVICE_TOKEN": serviceToken,
 		"USECT_ZERO_ADMIN_TOKEN": zeroToken,
 		"GENESIS_ADMIN_TOKEN": genesisToken,
 		"MIND_ADMIN_TOKEN": mindToken,
