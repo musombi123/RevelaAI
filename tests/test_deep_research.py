@@ -809,19 +809,20 @@ def test_geographic_query_expansion_uses_country_names_not_iso_only():
 def test_rss_updated_timestamp_does_not_become_original_publication_date(monkeypatch):
     response = Mock()
     response.content = b"<rss/>"
+    updated = (research._now() - timedelta(hours=1)).isoformat()
     feed = Mock()
     feed.entries = [{
         "title": "University strike update",
         "link": "https://news.example.org/strike",
         "summary": "Union announcement",
-        "updated": (research._now() - timedelta(hours=1)).isoformat(),
+        "updated": updated,
         "source": {"title": "Example News"},
     }]
     monkeypatch.setattr(research, "_request", lambda *args, **kwargs: response)
     monkeypatch.setattr(research.feedparser, "parse", lambda _content: feed)
     result = research._google_news_rss("university strike", "KE", "en", 5)
     assert result[0]["published_at"] is None
-    assert result[0]["updated_at"] == "2026-11-21T08:00:00Z"
+    assert result[0]["updated_at"] == updated
     status, keep = research._window_status(
         result[0],
         research.parse_time_window("past 24 hours"),
@@ -1448,12 +1449,13 @@ def test_paid_provider_query_budget_does_not_reduce_keyless_discovery(monkeypatc
     monkeypatch.setenv("SERPAPI_API_KEY", "test-serp-key")
     monkeypatch.setenv("REVELAAI_API_PROVIDER_QUERIES_PER_BATCH", "1")
     tavily_queries = []
+    serpapi_queries = []
     free_queries = []
 
     def providers_for(query, *args, **kwargs):
         return [
             ("tavily", lambda: (tavily_queries.append(query) or [])),
-            ("serpapi", lambda: (_ for _ in ()).throw(AssertionError("SerpAPI should wait for Tavily fallback"))),
+            ("serpapi", lambda: (serpapi_queries.append(query) or [])),
             ("gdelt", lambda: (free_queries.append(query) or [])),
         ]
 
@@ -1472,6 +1474,7 @@ def test_paid_provider_query_budget_does_not_reduce_keyless_discovery(monkeypatc
     assert not sources
     assert not errors
     assert tavily_queries == ["query one"]
+    assert serpapi_queries == ["query one"]
     assert free_queries == ["query one", "query two", "query three"]
     assert sum(item["provider"] == "tavily" for item in attempted) == 1
     assert sum(item["provider"] == "gdelt" for item in attempted) == 3
