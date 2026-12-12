@@ -72,6 +72,7 @@ jobs:
           export USECT_ZERO_ADMIN_TOKEN="$(openssl rand -hex 32)"
           export GENESIS_ADMIN_TOKEN="$(openssl rand -hex 32)"
           export MIND_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          export REVELAAI_CORE_SERVICE_TOKEN="$(openssl rand -hex 32)"
           export USECT_ZERO_BASE_URL="http://127.0.0.1:8780"
           export GENESIS_BASE_URL="http://127.0.0.1:8781"
           export USECT_ZERO_DATA_DIR="$RUNNER_TEMP/revela-zero-data"
@@ -288,6 +289,7 @@ jobs:
       - name: Smoke-test the Windows USB supervisor on loopback
         shell: pwsh
         run: |
+          $env:REVELAAI_CORE_SERVICE_TOKEN = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
           $engine = (Resolve-Path "portable\bin\windows-amd64\revela-field.exe").Path
           & $engine doctor
           & $engine simulate --scenario vpn-observation --finding-out "$env:RUNNER_TEMP\field-vpn-finding.json"
