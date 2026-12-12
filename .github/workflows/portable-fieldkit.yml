@@ -137,6 +137,9 @@ jobs:
         run: |
           set -euo pipefail
           engine="portable/bin/linux-amd64/revela-field"
+          export USECT_ZERO_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          export GENESIS_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          export MIND_ADMIN_TOKEN="$(openssl rand -hex 32)"
           export REVELAAI_CORE_SERVICE_TOKEN="$(openssl rand -hex 32)"
           chmod +x "$engine"
           "$engine" doctor
