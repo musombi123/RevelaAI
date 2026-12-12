@@ -153,19 +153,19 @@ services:
         fromService:
           type: web
           name: usect-zero-core-free
-          envVarKey: USECT_ZERO_PUBLIC_URL
+          envVarKey: RENDER_EXTERNAL_URL
       - key: USECT_ZERO_BASE_URL
         fromService:
           type: web
           name: usect-zero-core-free
-          envVarKey: USECT_ZERO_PUBLIC_URL
+          envVarKey: RENDER_EXTERNAL_URL
       # Generated on the core service and linked here automatically. This identity is
       # restricted to the brain's read/proposal scopes and is never an admin credential.
       - key: GENESIS_BASE_URL
         fromService:
           type: web
           name: genesis-core-one-free
-          envVarKey: GENESIS_PUBLIC_URL
+          envVarKey: RENDER_EXTERNAL_URL
       - key: GENESIS_ORCHESTRATOR_TOOLS_ENABLED
         value: "true"
       # User IDs authorized to explicitly approve Tier 1-2 Genesis activation/rollback.
@@ -176,7 +176,7 @@ services:
         fromService:
           type: web
           name: infinite-mind-core-free
-          envVarKey: MIND_PUBLIC_URL
+          envVarKey: RENDER_EXTERNAL_URL
 
   # Core services use one server-side RevelaAI gateway credential from the shared environment group.
   # No per-core admin, brain or owner/action-approval secrets are required.
@@ -198,12 +198,6 @@ services:
     startCommand: ./usect-zero -mode serve -root .. -listen 0.0.0.0:$PORT
     envVars:
       - fromGroup: revelaa-core-auth
-      # Self-reference Render's generated HTTPS URL for other services to consume.
-      - key: USECT_ZERO_PUBLIC_URL
-        fromService:
-          type: web
-          name: usect-zero-core-free
-          envVarKey: RENDER_EXTERNAL_URL
       - key: USECT_ZERO_DATA_DIR
         value: ./.revela-state/usect-zero
       # Separate generated service identity for bounded RevelaAI brain operations.
@@ -218,12 +212,6 @@ services:
     startCommand: ./core-one/genesis-server -mode serve -repo-root . -listen 0.0.0.0:$PORT -interval 60s
     envVars:
       - fromGroup: revelaa-core-auth
-      # Self-reference Render's generated HTTPS URL for other services to consume.
-      - key: GENESIS_PUBLIC_URL
-        fromService:
-          type: web
-          name: genesis-core-one-free
-          envVarKey: RENDER_EXTERNAL_URL
       - key: GENESIS_REGISTRY_DIR
         value: ./.revela-state/genesis/tool-registry
       # Render terminates public TLS; gateway-to-core calls use the assigned HTTPS URL.
@@ -253,22 +241,16 @@ services:
     startCommand: ./core-two/revela-mind -daemon -repo-root . -listen 0.0.0.0:$PORT -interval 24h
     envVars:
       - fromGroup: revelaa-core-auth
-      # Self-reference Render's generated HTTPS URL for other services to consume.
-      - key: MIND_PUBLIC_URL
-        fromService:
-          type: web
-          name: infinite-mind-core-free
-          envVarKey: RENDER_EXTERNAL_URL
       - key: USECT_ZERO_BASE_URL
         fromService:
           type: web
           name: usect-zero-core-free
-          envVarKey: USECT_ZERO_PUBLIC_URL
+          envVarKey: RENDER_EXTERNAL_URL
       - key: GENESIS_BASE_URL
         fromService:
           type: web
           name: genesis-core-one-free
-          envVarKey: GENESIS_PUBLIC_URL
+          envVarKey: RENDER_EXTERNAL_URL
       # Optional provider credential; Mind remains model-free without it.
       - key: REVELACODE_PROVIDER_KEY
         sync: false
