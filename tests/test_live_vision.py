@@ -117,7 +117,7 @@ def test_vision_sends_ephemeral_frame_to_gemini(client, monkeypatch, valid_image
 
 
 
-def test_shamba_vision_uses_shamba_advanced_analytics_entitlement(client, monkeypatch, valid_image_payload):
+def test_shamba_vision_uses_core_crop_stage_analysis_entitlement(client, monkeypatch, valid_image_payload):
     monkeypatch.setattr(vision_routes, "authenticate_identity", _authenticate_as("verified-user"))
     requested = {}
     def check_shamba_entitlement(*args, **kwargs):
@@ -130,7 +130,7 @@ def test_shamba_vision_uses_shamba_advanced_analytics_entitlement(client, monkey
 
     response = client.post("/api/vision/analyze", json=valid_image_payload)
 
-    assert requested == {"hub": "shamba", "feature": "advanced_analytics"}
+    assert requested == {"hub": "shamba", "feature": "crop_stage_analysis"}
     assert response.status_code == 503
     assert response.json()["code"] == "vision_provider_not_configured"
 
