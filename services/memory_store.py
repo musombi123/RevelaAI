@@ -179,6 +179,26 @@ def _remember_best_things(user_oid: ObjectId, text: str) -> int:
             r"\bmy company is\s+([^.!?\n]{2,100})",
             r"\bi run\s+([^.!?\n]{2,100})",
         ],
+        "profession": [
+            r"\bmy (?:job|profession|occupation|role) is\s+([^.!?\n]{2,100})",
+            r"\bi work as an?\s+([^.!?\n]{2,100})",
+            r"\bi am an?\s+((?:full[- ]stack|front[- ]end|back[- ]end|software|web|mobile|backend|frontend) (?:developer|engineer|designer))\b",
+            r"\bi am an?\s+(teacher|lecturer|student|farmer|accountant|nurse|doctor|designer|developer|engineer)\b",
+        ],
+        "education": [
+            r"\bmy course is\s+([^.!?\n]{2,100})",
+            r"\bi am studying (?!at\b)([^.!?\n]{2,100})",
+            r"\bi study (?!at\b)([^.!?\n]{2,100})",
+        ],
+        "institution": [
+            r"\bmy (?:school|university|college|institution) is\s+([^.!?\n]{2,100})",
+            r"\bi (?:study|attend) at\s+([^.!?\n]{2,100})",
+            r"\bi am studying at\s+([^.!?\n]{2,100})",
+        ],
+        "projects": [
+            r"\bmy (?:current )?project is\s+([^.!?\n]{3,140})",
+            r"\bi am (?:currently )?(?:building|developing|working on)\s+([^.!?\n]{3,140})",
+        ],
         "farm": [
             r"\bmy farm (?:is|grows|raises)\s+([^.!?\n]{2,120})",
             r"\bi grow\s+([^.!?\n]{2,100})",
