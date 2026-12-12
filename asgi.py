@@ -50,6 +50,7 @@ from fastapi_routes.users import router as users_router
 from fastapi_routes.vision import router as vision_router
 from fastapi_routes.agrodoctor import router as agrodoctor_router
 from fastapi_routes.voice import router as voice_router
+from fastapi_routes.voice_speak import router as voice_speak_router
 from fastapi_routes.rtb import router as rtb_router
 from core_lifecycle.routes import router as core_lifecycle_router
 from revelai.core.rtb_scheduler import rtb_monitor_loop
@@ -446,6 +447,7 @@ app.include_router(vision_router)
 app.include_router(agrodoctor_router)
 app.include_router(whatsapp_router)
 app.include_router(voice_router)
+app.include_router(voice_speak_router)
 app.include_router(rtb_router)
 app.include_router(core_lifecycle_router)
 
