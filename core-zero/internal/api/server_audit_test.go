@@ -20,7 +20,7 @@ func TestAuditVerifyEndpointRequiresAdminAndDetectsTampering(t *testing.T) {
 		t.Fatalf("verification endpoint should require admin auth: status=%d body=%v", code, body)
 	}
 
-	headers := map[string]string{"X-Admin-Token": testAdminToken}
+	headers := map[string]string{"X-RevelaAI-Service-Token": testAdminToken}
 	code, body = call(t, h, http.MethodGet, "/v1/audit/verify", "", headers)
 	if code != http.StatusOK || body["verified"] != true {
 		t.Fatalf("valid audit chain should verify: status=%d body=%v", code, body)
