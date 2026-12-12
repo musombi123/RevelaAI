@@ -367,8 +367,9 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                 "status": "error",
                 "code": "chat_input_too_large",
                 "message": (
-                    f"Message exceeds the configured {MAX_CHAT_MESSAGE_CHARS:,}-character "
-                    "chat limit. Divide the source into smaller documents and retry."
+                    f"Your message is longer than RevelaAI's {MAX_CHAT_MESSAGE_CHARS:,}-character limit for one request. "
+                    "Please split the source into smaller labelled parts or upload it as a supported document. "
+                    "No partial answer has been generated."
                 ),
             },
             status_code=413,
@@ -507,7 +508,7 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
                     legend_result = generate_verified(message)
                 except Exception:
                     logger.debug("Legend bridge unavailable; continuing to teacher pipeline", exc_info=True)
-            if len(guardian_plan.units) > 1:
+            if len(guardian_plan.units) > 1 and intent not in {"image_generation", "image", "visual_generation"}:
                 # Large requests are handled in bounded ordered sections. The final
                 # synthesis must succeed before the API returns any assistant answer.
                 result = _process_chat_map_reduce(
