@@ -77,7 +77,8 @@ jobs:
           export GENESIS_BASE_URL="http://127.0.0.1:8781"
           export USECT_ZERO_DATA_DIR="$RUNNER_TEMP/revela-zero-data"
           mkdir -p "$USECT_ZERO_DATA_DIR"
-          setsid "$RUNNER_TEMP/revela-stack" --daemon -repo-root "$scratch" >"$RUNNER_TEMP/revela-stack.log" 2>&1 &
+          set -m
+          "$RUNNER_TEMP/revela-stack" --daemon -repo-root "$scratch" >"$RUNNER_TEMP/revela-stack.log" 2>&1 &
           pid=$!
           cleanup() {
             # Stop the supervisor and all three child cores as one isolated process group.
