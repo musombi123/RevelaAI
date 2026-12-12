@@ -23,7 +23,10 @@ from revelai.core.agi_manifest import get_self_description_answer
 from services.ai_service import process_message
 from services.memory_store import _record_messages, memories
 from fastapi_routes.auth import authenticate_identity
-from fastapi_routes.platform_hubs import load_authoritative_user_context
+from fastapi_routes.platform_hubs import (
+    load_authoritative_user_context,
+    load_authoritative_elimu_staff_context,
+)
 from services.revenue_entitlements import check_entitlement
 from services.user_preferences import (
     build_user_preferences_context,
@@ -443,6 +446,26 @@ def _chat_sync(payload: dict[str, Any], headers: Mapping[str, str]):
     )
     if platform_context:
         context = context[-11:] + [platform_context]
+
+    # Automatically ground Elimu conversations in the signed-in user's own
+    # Jumuiya staff membership, teaching assignments and timetable. This is
+    # retrieved from RevelaCode on the server; users never supply a user ID.
+    education_terms = (
+        "teacher", "teaching", "school", "class", "classroom", "lesson",
+        "timetable", "subject", "students", "student", "assignment",
+        "assessment", "elimu", "cbc", "knec",
+    )
+    education_context_enabled = (
+        str(interaction.get("hub") or "").lower() == "elimu"
+        or any(term in message.lower() for term in education_terms)
+    )
+    elimu_staff_context = load_authoritative_elimu_staff_context(
+        headers.get("authorization", ""),
+        enabled=education_context_enabled,
+    )
+    if elimu_staff_context:
+        context = context[-11:] + [elimu_staff_context]
+
     personalization = _load_personalization_context(user_oid)
     if personalization:
         context = context[-11:] + [personalization]

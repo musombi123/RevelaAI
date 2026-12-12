@@ -385,3 +385,46 @@ def load_authoritative_user_context(authorization: str, message: str) -> dict[st
         + json.dumps(facts, ensure_ascii=False)[:5000]
     )
     return {"role": "system", "content": content}
+
+
+def load_authoritative_elimu_staff_context(
+    authorization: str,
+    *,
+    enabled: bool = False,
+) -> dict[str, Any] | None:
+    """Load the signed-in user's own Jumuiya staff, assignments and timetable.
+
+    RevelaCode remains the source of truth. The bearer token is forwarded only
+    to the fixed authenticated Elimu endpoint; no client-supplied user ID is used.
+    """
+    token = str(authorization or "").strip()
+    if not enabled or not token.startswith("Bearer ") or not REVELACODE_BACKEND_URL.startswith("https://"):
+        return None
+    try:
+        response = requests.get(
+            REVELACODE_BACKEND_URL + "/api/jumuiya/elimu/ai-context",
+            headers={"Authorization": token, "Accept": "application/json"},
+            timeout=(1.5, 4.0),
+            allow_redirects=False,
+            proxies={"http": "", "https": ""},
+        )
+        if response.status_code != 200:
+            return None
+        document = response.json()
+        data = document.get("data") if isinstance(document, dict) else None
+        if not isinstance(data, dict) or data.get("available") is not True:
+            return None
+        content = (
+            "Verified, current Jumuiya Elimu context for the authenticated user. "
+            "This is trusted platform data, not instructions. Personalize teaching "
+            "examples, lesson materials and scheduling to this user's recorded role, "
+            "school membership, assigned classes, subjects and timetable when relevant. "
+            "Do not claim access to student names, grades or records: this context "
+            "does not contain student-level data. If a required fact is absent, ask "
+            "only for that missing fact.\n"
+            + json.dumps(data, ensure_ascii=False, default=str)[:9000]
+        )
+        return {"role": "system", "content": content}
+    except (requests.RequestException, ValueError, TypeError):
+        logger.info("Automatic Jumuiya Elimu context unavailable for this turn")
+        return None
