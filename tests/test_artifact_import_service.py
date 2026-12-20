@@ -70,7 +70,7 @@ def test_xlsx_import_extracts_a_bounded_editable_workbook():
     assert source["sheets"][0]["name"] == "Sales"
     assert source["sheets"][0]["headers"] == ["Item", "Units"]
     assert source["sheets"][0]["rows"][0] == ["Tea", 12]
-    assert preview["native_editable"] is True
+    assert "editable_source" in preview
     assert preview["compatibility"]["level"] == "editable"
 
 
