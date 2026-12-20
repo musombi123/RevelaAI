@@ -58,11 +58,11 @@ CORE_ENGAGEMENT = {
 GENERAL_TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
         "name": "revelaai_elimu_search_students",
-        "description": "Read student/enrolment summaries from the currently selected Elimu school. Use only when the active workspace context identifies an authorized school and the user asks about student records, enrolment, class lists, or student counts. The backend independently verifies the signed-in user's students.view permission and teacher class assignments. Never guess school_id; copy it only from the trusted active Elimu workspace context. Read-only; returns at most 25 minimal summaries and pagination metadata. Guardian contacts, date of birth and addresses are not returned.",
+        "description": "Read student/enrolment summaries from the currently selected Elimu school. Use only when the active workspace context identifies an authorized school and the user asks about student records, enrolment, class lists, or student counts. The backend independently verifies the signed-in user's students.view permission and teacher class assignments. Never guess school_id; use the single verified active school_id, or the exact school_id from school_options only after the user explicitly selects that school by name. Read-only; returns at most 25 minimal summaries and pagination metadata. Guardian contacts, date of birth and addresses are not returned.",
         "parameters": {
             "type": "object",
             "properties": {
-                "school_id": {"type": "string", "description": "school_id from the trusted active Elimu workspace context; never infer it from chat text."},
+                "school_id": {"type": "string", "description": "school_id from the verified active Elimu context, or from its school_options only after explicit user selection; never infer it from arbitrary chat text."},
                 "q": {"type": "string", "description": "Optional name, admission number or student code search."},
                 "class_id": {"type": "string", "description": "Optional class ID. Teachers can only query assigned classes."},
                 "page": {"type": "integer", "minimum": 1},
