@@ -4,12 +4,21 @@ services:
   # Core credentials are imported server-to-server; no core token is browser-facing.
   - type: web
     name: RevelaAI
-    runtime: python
+    runtime: docker
     plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn revela_platform.fastapi_app:app --host 0.0.0.0 --port $PORT --workers 1
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     envVars:
-      - fromGroup: revelaa-core-auth
+      - key: REVELAAI_CORE_SERVICE_TOKEN
+        generateValue: true
+      - key: USECT_ZERO_URL
+        value: http://127.0.0.1:8780
+      - key: USECT_ZERO_BASE_URL
+        value: http://127.0.0.1:8780
+      - key: GENESIS_BASE_URL
+        value: http://127.0.0.1:8781
+      - key: MIND_BASE_URL
+        value: http://127.0.0.1:8782
       # Explicit allow-list for the web frontend and native WebView clients.
       - key: CORS_ORIGINS
         value: "https://revelacode.co.ke,https://www.revelacode.co.ke,https://revelacode-frontend.onrender.com,http://tauri.localhost,https://localhost,http://localhost,http://localhost:5173,http://127.0.0.1:5173"
@@ -143,6 +152,6 @@ services:
       # Core engines are bundled into the RevelaAI application runtime.
       # No standalone USECT-ZERO, Genesis or Infinite Mind Render services exist.
       - key: USECT_ZERO_ENABLED
-        value: "false"
+        value: "true"
       - key: GENESIS_ORCHESTRATOR_TOOLS_ENABLED
-        value: "false"
+        value: "true"
