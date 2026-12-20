@@ -281,6 +281,7 @@ _READ_ONLY_TOOL_REQUEST_PATTERNS = (
     re.compile(r"\b(?:latest|most recent|current state|current version|recent release|up to date)\b", re.I),
     re.compile(r"\b(?:core status|core readiness|which cores|what cores|daily learning status|learning cycle status|verify seed)\b", re.I),
     re.compile(r"\bseed_[a-f0-9]{24}\b", re.I),
+    re.compile(r"\b(?:student records?|student list|class list|enrol(?:ment|ments|led)?|enrollment|admission numbers?|how many students|student count)\b", re.I),
 )
 
 
