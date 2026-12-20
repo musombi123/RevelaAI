@@ -33,4 +33,4 @@ def test_workspace_execute_uses_existing_export_settings_inference(monkeypatch):
 
     assert result["status"] == "success"
     assert result["format"] == "powerpoint"
-    assert body.task == "auto"
+    assert body.task == "document"
