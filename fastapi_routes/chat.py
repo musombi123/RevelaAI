@@ -738,6 +738,15 @@ async def chat_document_upload(request: Request):
                 {"status": "error", "code": "invalid_content_length", "message": "The upload request has an invalid content length."},
                 status_code=400,
             )
+    headers = dict(request.headers)
+    _user_oid, _user_id, auth_error = authenticate_identity(
+        headers.get("authorization", ""),
+        headers,
+        {},
+    )
+    if auth_error:
+        return auth_error
+
     try:
         form = await request.form()
     except Exception:
@@ -770,15 +779,6 @@ async def chat_document_upload(request: Request):
                 {"status": "error", "code": "invalid_context", "message": "The supplied chat context is invalid."},
                 status_code=400,
             )
-
-    headers = dict(request.headers)
-    _user_oid, _user_id, auth_error = authenticate_identity(
-        headers.get("authorization", ""),
-        headers,
-        payload,
-    )
-    if auth_error:
-        return auth_error
 
     try:
         raw_file = await upload.read(max_bytes + 1)
