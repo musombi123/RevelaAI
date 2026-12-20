@@ -70,7 +70,8 @@ def test_xlsx_import_extracts_a_bounded_editable_workbook():
     assert source["sheets"][0]["name"] == "Sales"
     assert source["sheets"][0]["headers"] == ["Item", "Units"]
     assert source["sheets"][0]["rows"][0] == ["Tea", 12]
-    assert preview["compatibility"]["level"] == "partial"
+    assert "editable_source" in preview
+    assert preview["compatibility"]["level"] == "editable"
 
 
 def test_pptx_import_extracts_slide_text_and_reports_conversion_limits():

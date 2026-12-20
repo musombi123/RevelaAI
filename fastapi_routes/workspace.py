@@ -267,7 +267,7 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
             extension = candidate
     if not extension:
         named = re.search(
-            r"\b(pptx|docx|xlsx|csv|markdown|md|txt|pdf|png|jpe?g|svg|jsx|tsx|typescript|javascript|python|json|html|css|sql|bash|shell|golang|rust|java|cpp|csharp|php|ruby|swift|kotlin|xml|yaml|yml|toml|ini|doc|xls|ppt|odt|ods|odp|rtf|gif|mp4|zip)\b",
+            r"\b(pptx|docx|xlsx|csv|markdown|md|txt|pdf|png|jpe?g|svg|jsx|tsx|typescript|javascript|python|json|html|css|sql|bash|shell|golang|rust|java|cpp|csharp|php|ruby|swift|kotlin|xml|yaml|yml|toml|ini|doc|xls|ppt|odt|ods|odp|rtf|gif|mp4|webp|zip)\b",
             text,
             re.IGNORECASE,
         )
@@ -329,8 +329,16 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
         )
 
     # Named format requests without an extension use the same canonical renderers.
+    # Explicit deliverable types take precedence over incidental references to slides
+    # or presentations in the document's subject matter.
     if not has_explicit_format and body.format == "word":
-        if _PRESENTATION_REQUEST_RE.search(text):
+        if re.search(r"\b(?:word document|docx)\b", text, re.IGNORECASE):
+            body.format = "word"
+        elif re.search(r"\bpdf\b", text, re.IGNORECASE) and not re.search(
+            r"\b(?:image|poster|flyer|graphic|photo|picture)\b", text, re.IGNORECASE
+        ):
+            body.format = "pdf"
+        elif _PRESENTATION_REQUEST_RE.search(text):
             body.format = "powerpoint"
         elif re.search(r"\b(?:csv|comma[- ]separated values)\b", text, re.IGNORECASE):
             body.format = "csv"
@@ -340,12 +348,6 @@ def _infer_export_settings(body: WorkspaceExecuteInput) -> None:
             body.format = "text"
         elif re.search(r"\b(?:markdown|md file)\b", text, re.IGNORECASE):
             body.format = "markdown"
-        elif re.search(r"\bpdf\b", text, re.IGNORECASE) and not re.search(
-            r"\b(?:image|poster|flyer|graphic|photo|picture)\b", text, re.IGNORECASE
-        ):
-            body.format = "pdf"
-        elif re.search(r"\b(?:word document|docx)\b", text, re.IGNORECASE):
-            body.format = "word"
 
 
 def _task_for(body: WorkspaceExecuteInput) -> str:
@@ -1388,7 +1390,7 @@ def execute_workspace(body: WorkspaceExecuteInput, request: Request):
     _object_id, user_id = _identity(request, {"task": body.task})
     entitlement = _entitlement(request)
     tier = _plan_tier(entitlement)
-    _infer_presentation_format(body)
+    _infer_export_settings(body)
     task = _task_for(body)
     _enforce_workspace_task_quota(
         user_id, tier, _request_timezone(request), task

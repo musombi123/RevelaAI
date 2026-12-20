@@ -320,7 +320,11 @@ def test_image_edit_creates_the_requested_export_and_png_preview(
     created = []
 
     monkeypatch.setattr(workspace, "_image_entitlement", lambda _request: None)
+    # The route's entitlement lookup is an external boundary; keep this unit
+    # test focused on deterministic image rendering rather than auth headers.
+    monkeypatch.setattr(workspace, "_entitlement", lambda _request: {})
     monkeypatch.setattr(workspace, "_plan_tier", lambda _entitlement: "free")
+    monkeypatch.setattr(workspace, "_request_timezone", lambda _request: "Africa/Nairobi")
     monkeypatch.setattr(workspace, "_enforce_limit", lambda *args, **kwargs: None)
     monkeypatch.setattr(workspace, "_record", lambda *args, **kwargs: None)
     monkeypatch.setattr(
@@ -348,11 +352,11 @@ def test_image_edit_creates_the_requested_export_and_png_preview(
         operations=[{"type": "rotate", "degrees": 90}],
         image_options={"output_format": output_format},
     )
-    result = workspace._image_edit_task(
-        body,
-        "image-user",
-        SimpleNamespace(base_url="https://revelaai.example.test/"),
+    request = SimpleNamespace(
+        base_url="https://revelaai.example.test/",
+        headers={"X-Country": "KE"},
     )
+    result = workspace._image_edit_task(body, "image-user", request)
 
     assert result["artifact"]["filename"].endswith(expected_extension)
     assert result["artifact"]["mime_type"] == expected_mime
