@@ -832,6 +832,9 @@ class EcosystemClient:
                 product_forecast
                 market_trends
                 economic_indicators
+
+            Elimu:
+                search_students (permission-scoped, read-only)
         """
 
         normalized_domain = (
