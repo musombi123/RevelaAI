@@ -330,3 +330,40 @@ def test_daily_learning_is_enabled_by_default_but_can_be_explicitly_disabled(mon
     assert gateway._daily_learning_enabled() is False
     monkeypatch.setenv("REVELAAI_DAILY_LEARNING_ENABLED", "1")
     assert gateway._daily_learning_enabled() is True
+
+
+def test_elimu_student_read_tool_is_in_read_only_catalogue():
+    assert "revelaai_elimu_search_students" in _names()
+    assert gateway.requires_read_only_tool_declarations("Show me the student records for this school")
+
+
+def test_elimu_student_read_tool_requires_active_school_before_gateway(monkeypatch):
+    result = gateway._dispatch_gemini_tool_impl(
+        "revelaai_elimu_search_students",
+        {},
+        user_id="user-1",
+    )
+    assert result["status"] == "blocked"
+    assert result["reason"] == "active_school_required"
+
+
+def test_elimu_student_read_tool_uses_backend_provider(monkeypatch):
+    captured = {}
+    class FakeProvider:
+        def search_students(self, **kwargs):
+            captured.update(kwargs)
+            return {"items": [{"full_name": "Student A"}], "read_only": True}
+
+    monkeypatch.setattr("ai.ecosystem.elimu.ElimuProvider", FakeProvider)
+    marks = []
+    monkeypatch.setattr(gateway, "_mark", lambda *args: marks.append(args))
+    result = gateway._dispatch_gemini_tool_impl(
+        "revelaai_elimu_search_students",
+        {"school_id": "school-1", "q": "Student", "page": 1, "page_size": 10},
+        user_id="user-1",
+    )
+    assert result["status"] == "executed"
+    assert captured["school_id"] == "school-1"
+    assert captured["user_id"] == "user-1"
+    assert result["safety"]["read_only"] is True
+    assert ("elimu", "search_students", "executed") in marks

@@ -98,6 +98,10 @@ class EcosystemClient:
         "/api/ai/biashara/intelligence"
     )
 
+    AI_ELIMU_INTELLIGENCE_ENDPOINT = (
+        "/api/ai/elimu/intelligence"
+    )
+
     # -----------------------------------------------------
     # INIT
     # -----------------------------------------------------
@@ -828,6 +832,9 @@ class EcosystemClient:
                 product_forecast
                 market_trends
                 economic_indicators
+
+            Elimu:
+                search_students (permission-scoped, read-only)
         """
 
         normalized_domain = (
@@ -871,7 +878,7 @@ class EcosystemClient:
                 error_code="missing_user_id",
             )
 
-        if normalized_domain != "biashara":
+        if normalized_domain not in {"biashara", "elimu"}:
 
             raise EcosystemClientError(
                 (
@@ -900,8 +907,13 @@ class EcosystemClient:
             ),
         }
 
+        endpoint = (
+            self.AI_ELIMU_INTELLIGENCE_ENDPOINT
+            if normalized_domain == "elimu"
+            else self.AI_BIASHARA_INTELLIGENCE_ENDPOINT
+        )
         response = self._post(
-            self.AI_BIASHARA_INTELLIGENCE_ENDPOINT,
+            endpoint,
             request_payload,
         )
 
