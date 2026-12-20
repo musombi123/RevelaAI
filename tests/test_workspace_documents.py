@@ -320,7 +320,11 @@ def test_image_edit_creates_the_requested_export_and_png_preview(
     created = []
 
     monkeypatch.setattr(workspace, "_image_entitlement", lambda _request: None)
+    # The route's entitlement lookup is an external boundary; keep this unit
+    # test focused on deterministic image rendering rather than auth headers.
+    monkeypatch.setattr(workspace, "_entitlement", lambda _request: {})
     monkeypatch.setattr(workspace, "_plan_tier", lambda _entitlement: "free")
+    monkeypatch.setattr(workspace, "_request_timezone", lambda _request: "Africa/Nairobi")
     monkeypatch.setattr(workspace, "_enforce_limit", lambda *args, **kwargs: None)
     monkeypatch.setattr(workspace, "_record", lambda *args, **kwargs: None)
     monkeypatch.setattr(
