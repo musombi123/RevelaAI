@@ -1388,7 +1388,7 @@ def execute_workspace(body: WorkspaceExecuteInput, request: Request):
     _object_id, user_id = _identity(request, {"task": body.task})
     entitlement = _entitlement(request)
     tier = _plan_tier(entitlement)
-    _infer_presentation_format(body)
+    _infer_export_settings(body)
     task = _task_for(body)
     _enforce_workspace_task_quota(
         user_id, tier, _request_timezone(request), task
