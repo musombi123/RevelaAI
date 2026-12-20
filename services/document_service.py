@@ -285,17 +285,28 @@ def process_uploaded_document(
             from openpyxl import load_workbook
             workbook = load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False, keep_vba=False)
             lines = []
+            workbook_truncated = len(workbook.worksheets) > 20
             for sheet in workbook.worksheets[:20]:
                 lines.append(f"Worksheet: {sheet.title}")
                 for row_index, row in enumerate(sheet.iter_rows(values_only=True), start=1):
                     if row_index > 500:
-                        lines.append("[worksheet excerpt truncated]")
+                        lines.append("[worksheet excerpt truncated after 500 rows]")
+                        workbook_truncated = True
                         break
+                    if len(row) > 40:
+                        workbook_truncated = True
                     values = ["" if value is None else str(value)[:300] for value in row[:40]]
                     if any(values):
                         lines.append("\t".join(values))
             workbook.close()
             content = "\n".join(lines).strip()
+            if workbook_truncated:
+                content += (
+                    "\n\nEXTRACTION LIMITATION: This workbook exceeded the safe extraction "
+                    "window (maximum 20 worksheets, 500 rows per worksheet and 40 columns "
+                    "per row). Only the bounded excerpt above was supplied. Do not claim "
+                    "that the entire workbook was reviewed."
+                )
         except Exception as exc:
             raise ValueError("The XLSX workbook could not be safely read.") from exc
         if not content:
@@ -304,7 +315,7 @@ def process_uploaded_document(
         instruction = (prompt or f"Analyze the spreadsheet {safe_name}.").strip()
         return (
             f"{instruction}\n\n{content}",
-            {"type":"xlsx","filename":safe_name,"mime_type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","truncated_for_model":False,"context_processing":_document_context_processing(content,safe_name,"xlsx"),"macros_executed":False},
+            {"type":"xlsx","filename":safe_name,"mime_type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","truncated_for_model":workbook_truncated,"context_processing":_document_context_processing(content,safe_name,"xlsx"),"macros_executed":False},
         )
 
     # -----------------------------------------------------
