@@ -89,7 +89,7 @@ def test_chat_document_upload_rejects_missing_authentication_before_reading(monk
         headers = {}
 
         async def form(self):
-            return {"file": UnreadableUpload()}
+            raise AssertionError("Unauthenticated multipart bodies must not be parsed")
 
     from fastapi.responses import JSONResponse
 
