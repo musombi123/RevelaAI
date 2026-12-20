@@ -724,6 +724,20 @@ def _max_chat_upload_bytes() -> int:
 @router.post("/upload")
 async def chat_document_upload(request: Request):
     """Extract an uploaded document on the server, then run the normal authenticated chat pipeline."""
+    max_bytes = _max_chat_upload_bytes()
+    content_length = request.headers.get("content-length", "").strip()
+    if content_length:
+        try:
+            if int(content_length) > max_bytes + (1024 * 1024):
+                return JSONResponse(
+                    {"status": "error", "code": "upload_too_large", "message": f"Files must be {max_bytes // (1024 * 1024)} MB or smaller."},
+                    status_code=413,
+                )
+        except ValueError:
+            return JSONResponse(
+                {"status": "error", "code": "invalid_content_length", "message": "The upload request has an invalid content length."},
+                status_code=400,
+            )
     try:
         form = await request.form()
     except Exception:
@@ -766,7 +780,6 @@ async def chat_document_upload(request: Request):
     if auth_error:
         return auth_error
 
-    max_bytes = _max_chat_upload_bytes()
     try:
         raw_file = await upload.read(max_bytes + 1)
     except Exception:
