@@ -352,11 +352,11 @@ def test_image_edit_creates_the_requested_export_and_png_preview(
         operations=[{"type": "rotate", "degrees": 90}],
         image_options={"output_format": output_format},
     )
-    result = workspace._image_edit_task(
-        body,
-        "image-user",
-        SimpleNamespace(base_url="https://revelaai.example.test/"),
+    request = SimpleNamespace(
+        base_url="https://revelaai.example.test/",
+        headers={"X-Country": "KE"},
     )
+    result = workspace._image_edit_task(body, "image-user", request)
 
     assert result["artifact"]["filename"].endswith(expected_extension)
     assert result["artifact"]["mime_type"] == expected_mime
