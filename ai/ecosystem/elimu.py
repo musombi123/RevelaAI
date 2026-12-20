@@ -326,6 +326,43 @@ class ElimuProvider:
             },
         )
 
+
+    # =====================================================
+    # OPERATIONAL STUDENT RECORDS (READ ONLY)
+    # =====================================================
+
+    def search_students(
+        self,
+        *,
+        user_id: str,
+        school_id: str,
+        query: str = "",
+        class_id: str = "",
+        page: int = 1,
+        page_size: int = 10,
+    ) -> dict:
+        """Search minimal student summaries through the permissioned backend bridge."""
+        return self._run_operation(
+            user_id=user_id,
+            operation="search_students",
+            payload={
+                "school_id": str(school_id or "").strip(),
+                "q": str(query or "")[:100],
+                "class_id": str(class_id or "").strip(),
+                "page": page,
+                "page_size": page_size,
+            },
+        )
+
+    def _run_operation(self, *, user_id: str, operation: str, payload: dict) -> dict:
+        from .client import run_operation
+        return run_operation(
+            domain=self.domain,
+            operation=operation,
+            user_id=user_id,
+            payload=payload,
+        )
+
     # =====================================================
     # AVAILABILITY
     # =====================================================
