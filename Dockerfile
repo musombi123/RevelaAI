@@ -2,9 +2,13 @@
 FROM golang:1.23-bookworm AS core-builder
 WORKDIR /src
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/usect-zero ./core-zero/cmd/usect-zero
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/genesis ./core-one/cmd/genesis
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/revela-mind ./core-two/cmd/revela-mind
+RUN mkdir -p /out
+WORKDIR /src/core-zero
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/usect-zero ./cmd/usect-zero
+WORKDIR /src/core-one
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/genesis ./cmd/genesis
+WORKDIR /src/core-two
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/revela-mind ./cmd/revela-mind
 
 # One container: the Python gateway and its three private loopback-only Go engines.
 FROM python:3.12-slim
