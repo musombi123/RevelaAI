@@ -79,3 +79,31 @@ def test_process_uploaded_document_rejects_unsupported_extension():
             _file_storage(b"not a document", filename="students.xls"),
             prompt="Read this file",
         )
+
+
+def test_process_uploaded_xlsx_reports_bounded_row_extraction(monkeypatch):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Large Register"
+    sheet.append(["Admission Number", "Student Name"])
+    for index in range(1, 502):
+        sheet.append([f"JUA-{index:03d}", f"Student {index}"])
+    stream = BytesIO()
+    workbook.save(stream)
+    workbook.close()
+
+    monkeypatch.setattr(document_service, "_screen_untrusted_text", lambda content, _filename: content)
+    monkeypatch.setattr(
+        document_service,
+        "_document_context_processing",
+        lambda content, filename, document_type: {"kind": document_type},
+    )
+
+    message, metadata = document_service.process_uploaded_document(
+        _file_storage(stream.getvalue()),
+        prompt="Analyze this register.",
+    )
+
+    assert metadata["truncated_for_model"] is True
+    assert "[worksheet excerpt truncated after 500 rows]" in message
+    assert "Do not claim that the entire workbook was reviewed." in message
