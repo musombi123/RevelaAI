@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
+from types import SimpleNamespace
 import logging
 import os
 import time
@@ -21,6 +23,7 @@ from ai.context_guardian import WorkloadKind, WorkloadRequest, prepare_workload
 from ai.hub_prompts import HUB_LABELS, get_identity_answer
 from revelai.core.agi_manifest import get_self_description_answer
 from services.ai_service import process_message
+from services.document_service import process_uploaded_document
 from services.memory_store import _record_messages, conversations, memories
 from fastapi_routes.auth import authenticate_identity
 from fastapi_routes.platform_hubs import (
@@ -708,6 +711,141 @@ async def _request_payload(request: Request) -> dict[str, Any]:
     except Exception:
         return {}
     return body if isinstance(body, dict) else {}
+
+
+def _max_chat_upload_bytes() -> int:
+    try:
+        configured = int(os.getenv("REVELAAI_MAX_CHAT_UPLOAD_BYTES", str(20 * 1024 * 1024)))
+    except (TypeError, ValueError):
+        configured = 20 * 1024 * 1024
+    return min(max(configured, 1024 * 1024), 30 * 1024 * 1024)
+
+
+@router.post("/upload")
+async def chat_document_upload(request: Request):
+    """Extract an uploaded document on the server, then run the normal authenticated chat pipeline."""
+    try:
+        form = await request.form()
+    except Exception:
+        return JSONResponse(
+            {"status": "error", "code": "invalid_multipart", "message": "Send the document as multipart form data."},
+            status_code=400,
+        )
+
+    upload = form.get("file")
+    if upload is None or not hasattr(upload, "read") or not str(getattr(upload, "filename", "") or "").strip():
+        return JSONResponse(
+            {"status": "error", "code": "file_required", "message": "Choose a document to upload."},
+            status_code=400,
+        )
+
+    payload: dict[str, Any] = {
+        "message": str(form.get("message") or "").strip(),
+        "hub": str(form.get("hub") or "auto").strip()[:40],
+        "sessionId": str(form.get("sessionId") or form.get("conversationId") or "default")[:128],
+        "conversationId": str(form.get("conversationId") or form.get("sessionId") or "default")[:128],
+    }
+    raw_context = form.get("context")
+    if raw_context:
+        try:
+            parsed_context = json.loads(str(raw_context))
+            if isinstance(parsed_context, list):
+                payload["context"] = parsed_context[-10:]
+        except (TypeError, ValueError):
+            return JSONResponse(
+                {"status": "error", "code": "invalid_context", "message": "The supplied chat context is invalid."},
+                status_code=400,
+            )
+
+    headers = dict(request.headers)
+    _user_oid, _user_id, auth_error = authenticate_identity(
+        headers.get("authorization", ""),
+        headers,
+        payload,
+    )
+    if auth_error:
+        return auth_error
+
+    max_bytes = _max_chat_upload_bytes()
+    try:
+        raw_file = await upload.read(max_bytes + 1)
+    except Exception:
+        logger.warning("Chat upload read failed | filename=%s", os.path.basename(str(upload.filename or "")))
+        return JSONResponse(
+            {"status": "error", "code": "file_read_failed", "message": "RevelaAI could not read the uploaded file. Please upload it again."},
+            status_code=400,
+        )
+    if not raw_file:
+        return JSONResponse(
+            {"status": "error", "code": "empty_upload", "message": "The uploaded file is empty."},
+            status_code=422,
+        )
+    if len(raw_file) > max_bytes:
+        return JSONResponse(
+            {"status": "error", "code": "upload_too_large", "message": f"Files must be {max_bytes // (1024 * 1024)} MB or smaller."},
+            status_code=413,
+        )
+
+    safe_filename = os.path.basename(str(upload.filename or ""))[:180]
+    file_object = BytesIO(raw_file)
+    file_storage = SimpleNamespace(
+        filename=safe_filename,
+        mimetype=str(getattr(upload, "content_type", "") or "application/octet-stream"),
+        read=file_object.read,
+    )
+    try:
+        document_message, document_metadata = await run_in_threadpool(
+            process_uploaded_document,
+            file_storage,
+            prompt=payload["message"] or f"Read and analyze the uploaded file {safe_filename}.",
+        )
+    except ValueError as exc:
+        message = str(exc)
+        unsupported = "Unsupported file type" in message
+        return JSONResponse(
+            {
+                "status": "error",
+                "code": "unsupported_file_type" if unsupported else "document_extraction_failed",
+                "message": message[:700],
+                "filename": safe_filename,
+            },
+            status_code=415 if unsupported else 422,
+        )
+    except RuntimeError as exc:
+        logger.warning("Chat document processor unavailable | filename=%s | error_type=%s", safe_filename, type(exc).__name__)
+        return JSONResponse(
+            {"status": "error", "code": "document_processor_unavailable", "message": "The document processor is temporarily unavailable. The original file has not been analyzed."},
+            status_code=503,
+        )
+    except Exception as exc:
+        logger.exception("Unexpected chat document extraction failure | filename=%s", safe_filename)
+        return JSONResponse(
+            {"status": "error", "code": "document_extraction_failed", "message": "RevelaAI could not safely extract this file. The original upload was not treated as analyzed."},
+            status_code=422,
+        )
+
+    payload["message"] = document_message
+    response = await run_in_threadpool(_chat_sync, payload, headers)
+    if not isinstance(response, JSONResponse) or response.status_code >= 400:
+        return response
+
+    try:
+        response_payload = json.loads(response.body.decode("utf-8"))
+    except (TypeError, ValueError, UnicodeDecodeError):
+        return response
+    response_payload["upload"] = {
+        "status": "extracted",
+        "filename": document_metadata.get("filename", safe_filename),
+        "type": document_metadata.get("type"),
+        "mime_type": document_metadata.get("mime_type"),
+        "pages": document_metadata.get("pages"),
+        "chunks": document_metadata.get("chunks"),
+        "ocr_pages": document_metadata.get("ocr_pages"),
+        "context_processing": document_metadata.get("context_processing"),
+        "macros_executed": document_metadata.get("macros_executed", False),
+        "truncated_for_model": document_metadata.get("truncated_for_model", False),
+    }
+    return JSONResponse(response_payload, status_code=response.status_code)
 
 
 @router.post("")
