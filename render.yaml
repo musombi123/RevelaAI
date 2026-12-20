@@ -8,6 +8,7 @@ services:
     plan: free
     dockerfilePath: ./Dockerfile
     dockerContext: .
+    healthCheckPath: /v1/platform/health
     envVars:
       - key: REVELAAI_CORE_SERVICE_TOKEN
         generateValue: true
