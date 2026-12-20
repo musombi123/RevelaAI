@@ -1,21 +1,25 @@
-envVarGroups:
-  - name: revelaa-core-auth
-    envVars:
-      - key: REVELAAI_CORE_SERVICE_TOKEN
-        generateValue: true
-
 services:
   # Public FastAPI ASGI gateway. All active HTTP routes are native ASGI routers.
   # No Flask application or WSGI bridge is started by this service.
   # Core credentials are imported server-to-server; no core token is browser-facing.
   - type: web
     name: RevelaAI
-    runtime: python
+    runtime: docker
     plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn revela_platform.fastapi_app:app --host 0.0.0.0 --port $PORT --workers 1
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /v1/platform/health
     envVars:
-      - fromGroup: revelaa-core-auth
+      - key: REVELAAI_CORE_SERVICE_TOKEN
+        generateValue: true
+      - key: USECT_ZERO_URL
+        value: http://127.0.0.1:8780
+      - key: USECT_ZERO_BASE_URL
+        value: http://127.0.0.1:8780
+      - key: GENESIS_BASE_URL
+        value: http://127.0.0.1:8781
+      - key: MIND_BASE_URL
+        value: http://127.0.0.1:8782
       # Explicit allow-list for the web frontend and native WebView clients.
       - key: CORS_ORIGINS
         value: "https://revelacode.co.ke,https://www.revelacode.co.ke,https://revelacode-frontend.onrender.com,http://tauri.localhost,https://localhost,http://localhost,http://localhost:5173,http://127.0.0.1:5173"
@@ -146,108 +150,9 @@ services:
         sync: false
       - key: REVELACODE_ADMIN_VERIFY_TIMEOUT_SECONDS
         value: "15"
-      # Keep the gateway adapter and dashboard/proxy origins identical.
+      # Core engines are bundled into the RevelaAI application runtime.
+      # No standalone USECT-ZERO, Genesis or Infinite Mind Render services exist.
       - key: USECT_ZERO_ENABLED
         value: "true"
-      - key: USECT_ZERO_URL
-        fromService:
-          type: web
-          name: usect-zero-core-free
-          envVarKey: RENDER_EXTERNAL_URL
-      - key: USECT_ZERO_BASE_URL
-        fromService:
-          type: web
-          name: usect-zero-core-free
-          envVarKey: RENDER_EXTERNAL_URL
-      # Generated on the core service and linked here automatically. This identity is
-      # restricted to the brain's read/proposal scopes and is never an admin credential.
-      - key: GENESIS_BASE_URL
-        fromService:
-          type: web
-          name: genesis-core-one-free
-          envVarKey: RENDER_EXTERNAL_URL
       - key: GENESIS_ORCHESTRATOR_TOOLS_ENABLED
         value: "true"
-      # User IDs authorized to explicitly approve Tier 1-2 Genesis activation/rollback.
-      - key: GENESIS_OWNER_USER_IDS
-        sync: false
-      # These server-only credentials are used only by authenticated operator routes.
-      - key: MIND_BASE_URL
-        fromService:
-          type: web
-          name: infinite-mind-core-free
-          envVarKey: RENDER_EXTERNAL_URL
-
-  # Core services use one server-side RevelaAI gateway credential from the shared environment group.
-  # No per-core admin, brain or owner/action-approval secrets are required.
-  # Core services are free Render web services. Render assigns their HTTPS URLs;
-  # the Blueprint links RENDER_EXTERNAL_URL automatically so no URL is pasted
-  # into the Dashboard. Their APIs still require their existing service tokens.
-  # The free plan has no persistent disk: files under the service root are
-  # ephemeral across restarts, spin-down and redeploys. Do not treat Genesis
-  # signed artifacts or ZERO local state as durable until paid/external storage
-  # is explicitly provisioned.
-  # Free web services sleep when idle and have ephemeral filesystems (no disks).
-  - type: web
-    name: usect-zero-core-free
-    runtime: go
-    rootDir: core-zero
-    plan: free
-    healthCheckPath: /v1/health
-    buildCommand: go build -o ./usect-zero ./cmd/usect-zero
-    startCommand: ./usect-zero -mode serve -root .. -listen 0.0.0.0:$PORT
-    envVars:
-      - fromGroup: revelaa-core-auth
-      - key: USECT_ZERO_DATA_DIR
-        value: ./.revela-state/usect-zero
-      # Separate generated service identity for bounded RevelaAI brain operations.
-  # Core-One: standalone Genesis service. Build from the repository root so
-  # sibling-module replacements (core-zero/core-one/lib/worldwide) remain visible.
-  - type: web
-    name: genesis-core-one-free
-    runtime: go
-    plan: free
-    healthCheckPath: /v1/genesis/health
-    buildCommand: go -C core-one build -o ./genesis-server ./cmd/genesis
-    startCommand: ./core-one/genesis-server -mode serve -repo-root . -listen 0.0.0.0:$PORT -interval 60s
-    envVars:
-      - fromGroup: revelaa-core-auth
-      - key: GENESIS_REGISTRY_DIR
-        value: ./.revela-state/genesis/tool-registry
-      # Render terminates public TLS; gateway-to-core calls use the assigned HTTPS URL.
-      - key: GENESIS_TRUST_PROXY_TLS
-        value: "true"
-      # Genesis accepts an explicit base64 Ed25519 key or derives a stable
-      # Ed25519 seed from this generated high-entropy Render secret.
-      - key: GENESIS_SIGNING_KEY
-        generateValue: true
-      # Genesis is explicitly offline/model-free in this deployment.
-      - key: GENESIS_OFFLINE
-        value: "true"
-
-  # Core-Two: standalone Infinite Mind service. Its sibling-module imports
-  # require the full repository checkout to remain the build/runtime root.
-  - type: web
-    name: infinite-mind-core-free
-    runtime: go
-    plan: free
-    healthCheckPath: /v1/mind/health
-    buildCommand: go -C core-two build -o ./revela-mind ./cmd/revela-mind
-    startCommand: ./core-two/revela-mind -daemon -repo-root . -listen 0.0.0.0:$PORT -interval 24h
-    envVars:
-      - fromGroup: revelaa-core-auth
-      - key: USECT_ZERO_BASE_URL
-        fromService:
-          type: web
-          name: usect-zero-core-free
-          envVarKey: RENDER_EXTERNAL_URL
-      - key: GENESIS_BASE_URL
-        fromService:
-          type: web
-          name: genesis-core-one-free
-          envVarKey: RENDER_EXTERNAL_URL
-      # Enable the bounded daily Mirror → Mutator → Judge proposal cycle.
-      # Generated changes remain review-only; automatic merge is never enabled.
-      - key: MIND_AUTO_EVOLVE
-        value: "false"
-      # Mind runs model-free; no external provider credential is required.

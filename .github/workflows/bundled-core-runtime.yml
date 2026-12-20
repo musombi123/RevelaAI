@@ -1,0 +1,85 @@
+name: Bundled Core Runtime
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "render.yaml"
+      - "requirements.txt"
+      - "scripts/start-bundled-runtime.sh"
+      - "core-zero/**"
+      - "core-one/**"
+      - "core-two/**"
+      - "services/core_config.py"
+      - "services/usect_zero_client.py"
+      - "ai/core_mesh.py"
+      - ".github/workflows/bundled-core-runtime.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "render.yaml"
+      - "requirements.txt"
+      - "scripts/start-bundled-runtime.sh"
+      - "core-zero/**"
+      - "core-one/**"
+      - "core-two/**"
+      - "services/core_config.py"
+      - "services/usect_zero_client.py"
+      - "ai/core_mesh.py"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out complete Git metadata
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build bundled runtime image
+        run: docker build --pull -t revelaa-bundled-runtime .
+
+      - name: Start bundled runtime
+        run: |
+          docker run -d --name revelaa-bundled-runtime \
+            -e PORT=8000 \
+            -e REVELAAI_CORE_SERVICE_TOKEN=ci-runtime-token-at-least-32-characters-long \
+            -p 8000:8000 \
+            revelaa-bundled-runtime
+
+      - name: Verify gateway starts after all three cores
+        run: |
+          python - <<'PY'
+          import time
+          import urllib.error
+          import urllib.request
+
+          url = "http://127.0.0.1:8000/v1/platform/health"
+          deadline = time.monotonic() + 240
+          last_error = None
+          while time.monotonic() < deadline:
+              try:
+                  with urllib.request.urlopen(url, timeout=3) as response:
+                      if response.status == 200:
+                          print(response.read().decode("utf-8"))
+                          raise SystemExit(0)
+              except (OSError, urllib.error.URLError) as exc:
+                  last_error = exc
+              time.sleep(3)
+          raise SystemExit(f"Bundled gateway did not become healthy: {last_error}")
+          PY
+
+      - name: Print bundled runtime logs
+        if: always()
+        run: docker logs revelaa-bundled-runtime || true
+
+      - name: Remove test container
+        if: always()
+        run: docker rm -f revelaa-bundled-runtime || true
